@@ -11,6 +11,8 @@ Les tables `cine_members`, `cine_proposals`, `cine_draws`, `cine_ratings` sont i
 
 Si l’ancienne version était installée, réexécuter `schema.sql` : il conserve les données, supprime le job `cineclub-weekly-draw` s’il existe et neutralise l’ancienne fonction automatique. Il ne touche pas aux autres tâches Cron. La sélection des profils reste libre, sans authentification, comme dans club-33.
 
+**Tirage équilibré (décembre 2026)** : réexécuter `supabase/schema.sql` une fois. Il ajoute la colonne `odds` à `cine_draws` (chances conservées à chaque tirage) et met à jour `cine_mutate` (malus qui s’efface, hasard cryptographique). Les données existantes sont conservées ; les anciens tirages n’ont simplement pas de chances enregistrées.
+
 ## 2. Recherche TMDB
 
 Dans Supabase > Edge Functions > Secrets, ajouter `TMDB_TOKEN` avec ton API Read Access Token TMDB. Déployer ensuite `supabase/functions/movie-search` avec la CLI ou depuis le dashboard. L’ajout manuel reste disponible.

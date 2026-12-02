@@ -32,6 +32,46 @@ class CineTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             server.mutate('/api/remove',dict(member_id=1,week=self.week),self.close)
 
+    def seed(self, weeks):
+        """weeks: liste de (semaine, [membres qui proposent], membre gagnant ou None)."""
+        with server.connect() as db:
+            db.executemany('INSERT OR IGNORE INTO members VALUES (?,?)', [(2,'Alice'),(3,'Bob')])
+            for week, members, winner in weeks:
+                for m in members:
+                    db.execute('INSERT INTO proposals(member_id,week,title) VALUES (?,?,?)', (m, week, f'Film {m} {week}'))
+                if winner:
+                    pid = db.execute('SELECT id FROM proposals WHERE week=? AND member_id=?', (week, winner)).fetchone()[0]
+                    db.execute('INSERT INTO draws(week,proposal_id,drawn_at) VALUES (?,?,?)', (week, pid, week))
+
+    def tickets(self, week):
+        with server.connect() as db:
+            return {o['member_id']: o['tickets'] for o in server.draw_odds(db, week)}
+
+    def test_fading_penalty_tickets(self):
+        self.seed([('2026-09-07',[1,2,3],1), ('2026-09-14',[1,2,3],2), ('2026-09-21',[2,3],3), ('2026-09-28',[1,2,3],None)])
+        # 1 tiré le 07/09 puis a proposé le 14/09 seulement (pas le 21/09) -> 2 billets
+        # 2 tiré le 14/09 puis a proposé le 21/09 -> 2 billets ; 3 vient d'être tiré -> 1 billet
+        self.assertEqual(self.tickets('2026-09-28'), {1: 2, 2: 2, 3: 1})
+
+    def test_tickets_never_drawn_and_cap(self):
+        weeks = [(f'2026-0{m}-{d:02d}', [1, 2], 1) for m, d in [(6,1),(6,8)]]
+        weeks += [(w, [1, 2, 3], 3) for w in ['2026-06-15','2026-06-22','2026-06-29','2026-07-06','2026-07-13','2026-07-20','2026-07-27']]
+        weeks.append(('2026-08-03', [1, 2, 3], None))
+        self.seed(weeks)
+        self.assertEqual(self.tickets('2026-08-03'), {1: 5, 2: 5, 3: 1})
+
+    def test_draw_stores_odds_and_respects_weights(self):
+        self.seed([('2026-09-28',[1,2],1), ('2026-10-05',[1,2],None)])
+        with patch('server.secrets.randbelow', return_value=0) as rb:
+            result = server.mutate('/api/draw', dict(member_id=1, week=self.week), self.close)
+        rb.assert_called_once_with(6)
+        self.assertEqual([o['tickets'] for o in result['odds']], [1, 5])
+        draw = [d for d in server.snapshot()['draws'] if d['week'] == self.week][0]
+        self.assertEqual(draw['odds'], result['odds'])
+        again = server.mutate('/api/draw', dict(member_id=1, week=self.week), self.close)
+        self.assertTrue(again['already_drawn'])
+        self.assertEqual(again['odds'], result['odds'])
+
     def test_draw_once_even_concurrently(self):
         self.propose()
         with ThreadPoolExecutor(max_workers=6) as pool:

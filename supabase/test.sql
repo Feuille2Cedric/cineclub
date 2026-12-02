@@ -53,6 +53,10 @@ end $$;
 reset role;
 do $$ begin
  if (select count(*) from public.cine_draws where week='2020-01-06')<>1 then raise exception 'Draw not idempotent'; end if;
+ -- Jamais tiré : 5 billets ; tiré la session précédente : 1 billet.
+ if (select (odds->0->>'tickets')::int from public.cine_draws where week='2020-01-06')<>5 then raise exception 'Fresh member should have 5 tickets'; end if;
+ if (select (odds->0->>'tickets')::int from public.cine_draws where week=public.cine_week())<>1 then raise exception 'Last winner should have 1 ticket'; end if;
+ if (public.cine_state()->'draws'->0->'odds') is null then raise exception 'Odds missing from state'; end if;
  if public.cine_deadline('2026-03-23')<>timestamptz '2026-03-29 21:59:00+00' then raise exception 'Summer timezone invalid'; end if;
  if public.cine_deadline('2026-10-19')<>timestamptz '2026-10-25 22:59:00+00' then raise exception 'Winter timezone invalid'; end if;
 end $$;

@@ -78,7 +78,7 @@ function render(){
     const key=film.tmdb_id?`tmdb:${film.tmdb_id}`:`title:${titleKey}:${film.year||''}`;
     if(seenFilms.has(key))continue;seenFilms.add(key);uniqueDraws.push(draw);
   }
-  $('#history').innerHTML=uniqueDraws.length?uniqueDraws.map(d=>`<section class="archive">${feature(d)}</section>`).join(''):'<div class="empty">Les séances apparaîtront ici après le premier tirage.</div>';
+  $('#history').innerHTML=uniqueDraws.length?uniqueDraws.map(d=>`<section class="archive">${feature(d)}${historyOdds(d)}</section>`).join(''):'<div class="empty">Les séances apparaîtront ici après le premier tirage.</div>';
   renderWall();
 }
 function fitProposalColumns(){
@@ -128,39 +128,96 @@ document.addEventListener('change',async event=>{
   try{await api('/api/rating',{member_id:member,proposal_id:filmId,seen:input.checked,score:input.checked?(current?.score??null):null,review:current?.review||''});await refresh();}
   catch(e){input.checked=!input.checked;toast(e.message);}
 });
+/* Tirage : malus qui s'efface (même règle que server.py et supabase/schema.sql).
+   Jamais tiré = 5 billets ; tiré = 1 billet, puis +1 par session tirée ensuite
+   où la personne a proposé sans être choisie, jusqu'à 5. */
+const MAX_TICKETS=5;
+const parseOdds=o=>{if(typeof o!=='string')return Array.isArray(o)?o:null;try{const v=JSON.parse(o);return Array.isArray(v)?v:null;}catch{return null;}};
+function drawOdds(week){
+  const past=[...state.draws].filter(d=>d.week<week).sort((a,b)=>a.week.localeCompare(b.week)).map(d=>({week:d.week,winner:state.proposals.find(p=>p.id===d.proposal_id)?.member_id}));
+  const proposed=(memberId,w)=>state.proposals.some(q=>q.week===w&&q.member_id===memberId);
+  return state.proposals.filter(p=>p.week===week).sort((a,b)=>a.id-b.id).map(p=>{
+    const last=past.map(x=>x.winner).lastIndexOf(p.member_id);
+    const tickets=last<0?MAX_TICKETS:Math.min(MAX_TICKETS,1+past.slice(last+1).filter(x=>proposed(p.member_id,x.week)).length);
+    return {proposal_id:p.id,member_id:p.member_id,tickets};
+  });
+}
+const percent=(n,total)=>total?(n/total*100).toLocaleString('fr-FR',{maximumFractionDigits:1})+' %':'—';
+const ticketIcons=n=>'<span class="tickets" aria-hidden="true">'+Array.from({length:MAX_TICKETS},(_,i)=>`<i class="${i<n?'on':''}"></i>`).join('')+'</span>';
+function oddsList(odds,winnerId){
+  const total=odds.reduce((n,o)=>n+o.tickets,0);
+  return '<ol class="odds-list">'+odds.map(o=>{
+    const film=state.proposals.find(p=>p.id===o.proposal_id), share=total?o.tickets/total*100:0;
+    return `<li class="odds-row${o.proposal_id===winnerId?' won':''}" style="--share:${share.toFixed(1)}%"><span class="odds-thumb">${film?picture(film):''}</span><span class="odds-copy"><strong>${esc(film?.title||'Film retiré')}</strong><small>${esc(name(o.member_id))} · ${o.tickets} billet${o.tickets>1?'s':''}</small>${ticketIcons(o.tickets)}</span><b class="odds-percent">${percent(o.tickets,total)}</b>${o.proposal_id===winnerId?'<em class="odds-badge">Tiré</em>':''}</li>`;
+  }).join('')+'</ol>';
+}
+function historyOdds(draw){
+  const odds=parseOdds(draw.odds);
+  if(!odds?.length)return '';
+  return `<details class="history-odds"><summary>Chances au moment du tirage</summary>${oddsList(odds,draw.proposal_id)}</details>`;
+}
 function renderDrawStats(week){
   const box=$('#draw-stats'); if(!box)return;
-  const previous=[...state.draws].filter(d=>!week||d.week<week).sort((a,b)=>a.week.localeCompare(b.week));
-  const rounds=previous.length, lastDraw=new Map();
-  previous.forEach((d,i)=>{const film=state.proposals.find(p=>p.id===d.proposal_id);if(film)lastDraw.set(film.member_id,i+1);});
-  const weights=state.members.map(m=>Math.min(5,rounds-(lastDraw.get(m.id)||0)+1)), total=weights.reduce((a,b)=>a+b,0);
-  box.innerHTML='<button type="button" class="close odds-close" aria-label="Fermer">×</button><div class="draw-stats-head"><span class="eyebrow"><i></i> ÉQUILIBRE DU TIRAGE</span><h2>Les chances de chacun</h2><p>Probabilité estimée sur 100 pour le prochain tirage.</p></div><div class="draw-stats-grid">'+state.members.map((m,index)=>{const wins=state.draws.filter(d=>{const f=state.proposals.find(p=>p.id===d.proposal_id);return f?.member_id===m.id;}).length;const weight=weights[index], percent=total?(weight/total*100).toLocaleString('fr-FR',{maximumFractionDigits:1}):'0';return `<article class="draw-stat"><span class="avatar" style="background:${memberTint(m.id)}">${esc(m.name[0])}</span><div><strong>${esc(m.name)}</strong><small>${wins} sélection${wins===1?'':'s'} · ${weight} billet${weight===1?'':'s'}</small></div><b>${percent} %</b></article>`}).join('')+'</div>';
+  const odds=week?drawOdds(week):[], total=odds.reduce((n,o)=>n+o.tickets,0);
+  box.innerHTML='<button type="button" class="close odds-close" aria-label="Fermer">×</button><div class="draw-stats-head"><span class="eyebrow"><i></i> ÉQUILIBRE DU TIRAGE</span><h2>Les chances de chacun</h2><p>Celui qui vient d’être tiré n’a plus qu’un billet. Il en regagne un à chaque session où il propose sans être tiré, jusqu’à '+MAX_TICKETS+'. Personne n’est jamais exclu.</p></div><div class="draw-stats-grid">'+state.members.map(m=>{
+    const wins=state.draws.filter(d=>state.proposals.find(p=>p.id===d.proposal_id)?.member_id===m.id).length;
+    const entry=odds.find(o=>o.member_id===m.id);
+    return `<article class="draw-stat"><span class="avatar" style="background:${memberTint(m.id)}">${esc(m.name[0])}</span><div><strong>${esc(m.name)}</strong><small>${wins} sélection${wins===1?'':'s'} · ${entry?entry.tickets+' billet'+(entry.tickets>1?'s':''):'pas de proposition'}</small></div><b>${entry?percent(entry.tickets,total):'—'}</b></article>`;
+  }).join('')+'</div>';
 }
 function updateDraw(){
   const week=$('#draw-week').value;
   renderDrawStats(week);
-  const count=state.proposals.filter(p=>p.week===week).length;
-  $('#draw').disabled=!week||!count;
-  $('#draw-help').textContent=count?count+' proposition'+(count>1?'s':'')+' · chances augmentées avec le temps sans être tiré.':'Aucune session avec des propositions en attente de tirage.';
-  if(!week||!count){$('#draw-odds').innerHTML='';return;}
-  const previous=[...state.draws].filter(d=>d.week<week).sort((a,b)=>a.week.localeCompare(b.week));
-  const lastDraw=new Map();previous.forEach((d,i)=>{const winner=state.proposals.find(p=>p.id===d.proposal_id);if(winner)lastDraw.set(winner.member_id,i+1);});
-  const rounds=previous.length;
-  $('#draw-odds').innerHTML='<small>Billets du tirage (maximum 5)</small>'+state.members.map(m=>`<span>${esc(m.name)} <b>${Math.min(5,rounds-(lastDraw.get(m.id)||0)+1)}</b></span>`).join('');
+  const odds=week?drawOdds(week):[];
+  $('#draw').disabled=!week||!odds.length;
+  $('#draw-help').textContent=odds.length?odds.length+' proposition'+(odds.length>1?'s':'')+' · le dernier film tiré n’a qu’un billet, puis en regagne un par session.':'Aucune session avec des propositions en attente de tirage.';
+  $('#draw-odds').innerHTML=odds.length?'<small>Chances de chaque film</small>'+oddsList(odds):'';
 }
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function playDraw(odds,winnerId){
+  const box=$('#draw-reel'); if(!box)return;
+  const films=odds.map(o=>({...o,film:state.proposals.find(p=>p.id===o.proposal_id)})).filter(o=>o.film);
+  const winner=films.find(o=>o.proposal_id===winnerId); if(!winner)return openFilm(winnerId);
+  const total=odds.reduce((n,o)=>n+o.tickets,0);
+  box.innerHTML=`<div class="reel-head"><span class="eyebrow"><i></i> TIRAGE AU SORT</span><h2 id="reel-title">Les billets tournent…</h2></div><div class="reel">${films.map(o=>`<div class="reel-card" data-reel="${o.proposal_id}"><span class="reel-poster">${picture(o.film)}</span><strong>${esc(o.film.title)}</strong><small>${o.tickets} billet${o.tickets>1?'s':''}</small></div>`).join('')}</div><div class="reel-result" aria-live="polite" hidden></div>`;
+  if(box.parentElement!==document.body)document.body.append(box);
+  if(typeof box.showModal==='function')box.showModal();else box.setAttribute('open','');
+  const cards=[...box.querySelectorAll('.reel-card')], target=films.indexOf(winner);
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if(!reduce&&cards.length>1){
+    const steps=cards.length*Math.max(3,Math.ceil(18/cards.length))+target;
+    for(let i=0;i<=steps;i++){
+      cards.forEach((c,j)=>c.classList.toggle('lit',j===i%cards.length));
+      await wait(55+Math.pow(i/steps,3)*420);
+    }
+  }
+  cards.forEach((c,j)=>{c.classList.remove('lit');c.classList.toggle('won',j===target);c.classList.toggle('lost',j!==target);});
+  $('#reel-title').textContent='Le film de la semaine';
+  const result=box.querySelector('.reel-result');
+  result.innerHTML=`<p><strong>${esc(winner.film.title)}</strong>, proposé par ${esc(name(winner.member_id))}, tiré avec ${winner.tickets} billet${winner.tickets>1?'s':''} sur ${total} (${percent(winner.tickets,total)}).</p><div class="reel-actions"><button type="button" class="secondary reel-close">Fermer</button><button type="button" class="primary reel-open" data-reel-film="${winner.proposal_id}">Voir la fiche et noter</button></div>`;
+  result.hidden=false;
+  box.querySelector('.reel-open').focus();
+}
+document.addEventListener('click',e=>{
+  const box=$('#draw-reel'); if(!box)return;
+  if(e.target.closest('.reel-close'))box.close();
+  const open=e.target.closest('.reel-open');if(open){box.close();openFilm(Number(open.dataset.reelFilm));}
+});
 $('#draw-week').onchange=updateDraw;
-$('#odds-help').onclick=()=>{const box=$('#draw-stats'),button=$('#odds-help');if(typeof box.showModal==='function')box.showModal();else box.setAttribute('open','');button.setAttribute('aria-expanded','true');};
+$('#odds-help').onclick=()=>{const box=$('#draw-stats'),button=$('#odds-help');if(box.parentElement!==document.body)document.body.append(box);if(typeof box.showModal==='function')box.showModal();else box.setAttribute('open','');button.setAttribute('aria-expanded','true');};
 document.addEventListener('click',e=>{if(e.target.matches('.odds-close')){$('#draw-stats').close();$('#odds-help').setAttribute('aria-expanded','false');}});
 $('#draw').onclick=async()=>{
   const week=$('#draw-week').value;
   if(!week||!confirm('Lancer le tirage de la session du '+pretty(week)+' ? Les propositions seront closes et le résultat définitif.'))return;
   $('#draw').disabled=true;
   try{
+    const before=drawOdds(week);
     const result=await api('/api/draw',{member_id:member,week});
     await refresh();
     const film=state.proposals.find(p=>p.id===result.proposal_id);
-    toast((result.already_drawn?'Film déjà sélectionné : ':'Le film sélectionné : ')+(film?.title||''));
-    if(film)openFilm(film.id);
+    const odds=parseOdds(result.odds)||parseOdds(state.draws.find(d=>d.week===week)?.odds)||before;
+    if(result.already_drawn){toast('Film déjà sélectionné : '+(film?.title||''));if(film)openFilm(film.id);}
+    else if(film)await playDraw(odds,film.id);
   }catch(e){toast(e.message);}finally{updateDraw();}
 };
 $('#profile').onclick=()=>{member=null;try{localStorage.removeItem('cineclub.member');}catch{}render();};

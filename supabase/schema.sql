@@ -23,6 +23,7 @@ create table if not exists public.cine_draws (
 alter table public.cine_proposals add column if not exists apple_id bigint check(apple_id>0);
 alter table public.cine_proposals add column if not exists store_url text not null default ''
  check(length(store_url)<=2000 and (store_url='' or store_url ~ '^https://(itunes[.]apple[.]com|tv[.]apple[.]com)/'));
+alter table public.cine_draws add column if not exists odds jsonb;
 alter table public.cine_proposals drop constraint if exists cine_proposals_poster_check;
 alter table public.cine_proposals add constraint cine_proposals_poster_check
  check(length(poster)<=500 and (poster='' or poster ~ '^https://(image[.]tmdb[.]org|([a-zA-Z0-9-]+[.])*mzstatic[.]com)/'));
@@ -79,7 +80,7 @@ $$;
 
 create or replace function public.cine_mutate(action text, data jsonb) returns jsonb
 language plpgsql security definer set search_path='' as $$
-declare m bigint; w date; s integer; watched boolean; chosen bigint;
+declare m bigint; w date; s integer; watched boolean; chosen bigint; draw_odds jsonb; total bigint; target bigint;
 begin
  perform pg_advisory_xact_lock(73350335);
  if action='/api/member' then
@@ -97,30 +98,37 @@ begin
    if w is null or w::text<>(data->>'week') or extract(isodow from w)<>1 or w>public.cine_week() then
      raise exception 'Session invalide.';
    end if;
-   select proposal_id into chosen from public.cine_draws where week=w;
-   if found then return jsonb_build_object('ok',true,'proposal_id',chosen,'already_drawn',true); end if;
-   with past_draws as (
-     select p.member_id,row_number() over(order by d.week) as draw_number
+   select d.proposal_id,d.odds into chosen,draw_odds from public.cine_draws d where d.week=w;
+   if found then return jsonb_build_object('ok',true,'proposal_id',chosen,'already_drawn',true,'odds',draw_odds); end if;
+   -- Malus qui s'efface : jamais tiré = 5 billets ; tiré = 1 billet, puis +1 par
+   -- session tirée ensuite où le membre a proposé sans être choisi (maximum 5).
+   with past as (
+     select d.week,p.member_id as winner
      from public.cine_draws d join public.cine_proposals p on p.id=d.proposal_id
      where d.week<w
-   ), last_wins as (
-     select member_id,max(draw_number) as last_draw_number from past_draws group by member_id
-   ), rounds as (
-     select count(*)::bigint as total from past_draws
+   ), last_win as (
+     select winner as member_id,max(week) as week from past group by winner
    ), candidates as (
-     select p.id,greatest(1,r.total-coalesce(l.last_draw_number,0)+1)::bigint as tickets
-     from public.cine_proposals p cross join rounds r
-     left join last_wins l on l.member_id=p.member_id
+     select p.id,p.member_id,
+       case when l.week is null then 5
+       else least(5,1+(select count(*) from past x join public.cine_proposals q
+                       on q.week=x.week and q.member_id=p.member_id where x.week>l.week))
+       end::bigint as tickets
+     from public.cine_proposals p left join last_win l on l.member_id=p.member_id
      where p.week=w
-   ), ranges as (
-     select id,sum(tickets) over(order by id) as upper_bound from candidates
-   ), target as (
-     select random()*(select coalesce(sum(tickets),0) from candidates) as value
    )
-   select ranges.id into chosen from ranges,target where ranges.upper_bound>target.value order by ranges.upper_bound limit 1;
-   if not found then raise exception 'Il faut au moins une proposition pour lancer le tirage.'; end if;
-   insert into public.cine_draws(week,proposal_id,drawn_at) values(w,chosen,clock_timestamp());
-   return jsonb_build_object('ok',true,'proposal_id',chosen,'already_drawn',false);
+   select jsonb_agg(jsonb_build_object('proposal_id',id,'member_id',member_id,'tickets',tickets) order by id)
+   into draw_odds from candidates;
+   if draw_odds is null then raise exception 'Il faut au moins une proposition pour lancer le tirage.'; end if;
+   select sum((e->>'tickets')::bigint) into total from jsonb_array_elements(draw_odds) e;
+   -- Hasard cryptographique : 48 bits aléatoires issus de gen_random_uuid().
+   target := ('x'||left(replace(gen_random_uuid()::text,'-',''),12))::bit(48)::bigint % total;
+   select (s.e->>'proposal_id')::bigint into chosen
+   from (select e,sum((e->>'tickets')::bigint) over(order by n) as upper_bound
+         from jsonb_array_elements(draw_odds) with ordinality t(e,n)) s
+   where s.upper_bound>target order by s.upper_bound limit 1;
+   insert into public.cine_draws(week,proposal_id,drawn_at,odds) values(w,chosen,clock_timestamp(),draw_odds);
+   return jsonb_build_object('ok',true,'proposal_id',chosen,'already_drawn',false,'odds',draw_odds);
  elsif action in ('/api/proposal','/api/remove') then
    w := public.cine_week();
    if (data->>'week') is distinct from w::text then raise exception 'Cette session est fermée. Actualise la page.'; end if;

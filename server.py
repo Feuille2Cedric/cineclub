@@ -59,7 +59,50 @@ def initialize():
             db.execute('ALTER TABLE proposals ADD COLUMN apple_id INTEGER')
         if 'store_url' not in columns:
             db.execute("ALTER TABLE proposals ADD COLUMN store_url TEXT NOT NULL DEFAULT ''")
+        if 'odds' not in {r['name'] for r in db.execute('PRAGMA table_info(draws)')}:
+            db.execute('ALTER TABLE draws ADD COLUMN odds TEXT')
         db.executemany('INSERT INTO members VALUES (?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name', MEMBERS)
+
+
+MAX_TICKETS = 5
+
+
+def draw_odds(db, week):
+    """Billets de chaque proposition de la session, selon le malus qui s'efface.
+
+    Jamais tiré : 5 billets. Tiré : 1 billet, puis +1 par session tirée ensuite
+    où le membre a proposé sans être choisi, jusqu'à 5.
+    """
+    past = db.execute('SELECT d.week, p.member_id AS winner FROM draws d JOIN proposals p ON p.id=d.proposal_id '
+                      'WHERE d.week<? ORDER BY d.week', (week,)).fetchall()
+    proposers = {}
+    for row in db.execute('SELECT week, member_id FROM proposals WHERE week<?', (week,)):
+        proposers.setdefault(row['week'], set()).add(row['member_id'])
+    odds = []
+    for choice in db.execute('SELECT id, member_id FROM proposals WHERE week=? ORDER BY id', (week,)).fetchall():
+        member = choice['member_id']
+        wins = [i for i, row in enumerate(past) if row['winner'] == member]
+        if not wins:
+            tickets = MAX_TICKETS
+        else:
+            later = past[wins[-1] + 1:]
+            tickets = min(MAX_TICKETS, 1 + sum(1 for row in later if member in proposers.get(row['week'], ())))
+        odds.append({'proposal_id': choice['id'], 'member_id': member, 'tickets': tickets})
+    return odds
+
+
+def pick(odds):
+    target = secrets.randbelow(sum(o['tickets'] for o in odds))
+    for entry in odds:
+        target -= entry['tickets']
+        if target < 0:
+            return entry['proposal_id']
+
+
+def draw_row(row):
+    item = dict(row)
+    item['odds'] = json.loads(item['odds']) if item.get('odds') else None
+    return item
 
 
 def snapshot():
@@ -70,7 +113,7 @@ def snapshot():
         return dict(members=[dict(r) for r in db.execute('SELECT id,name FROM members ORDER BY id')], week=week,
                     draw_admin_id=1, server_time=moment.isoformat(),
                     proposals=[dict(r) for r in db.execute('SELECT * FROM proposals ORDER BY week DESC,id')],
-                    draws=[dict(r) for r in db.execute('SELECT * FROM draws ORDER BY week DESC')],
+                    draws=[draw_row(r) for r in db.execute('SELECT * FROM draws ORDER BY week DESC')],
                     ratings=[dict(r) for r in db.execute('SELECT * FROM ratings')],
                     search_available=True)
 
@@ -103,21 +146,16 @@ def mutate(path, data, moment=None):
             parsed = date.fromisoformat(week)
             if parsed.isoformat() != week or parsed.weekday() != 0 or week > monday(moment):
                 raise ValueError('Session invalide.')
-            existing = db.execute('SELECT proposal_id FROM draws WHERE week=?', (week,)).fetchone()
+            existing = db.execute('SELECT * FROM draws WHERE week=?', (week,)).fetchone()
             if existing:
-                return {'ok': True, 'proposal_id': existing['proposal_id'], 'already_drawn': True}
-            choices = db.execute('SELECT id, member_id FROM proposals WHERE week=? ORDER BY id', (week,)).fetchall()
-            if not choices:
+                return {'ok': True, 'proposal_id': existing['proposal_id'], 'already_drawn': True, 'odds': draw_row(existing)['odds']}
+            odds = draw_odds(db, week)
+            if not odds:
                 raise ValueError('Il faut au moins une proposition pour lancer le tirage.')
-            past_draws = db.execute('SELECT p.member_id FROM draws d JOIN proposals p ON p.id=d.proposal_id WHERE d.week<? ORDER BY d.week', (week,)).fetchall()
-            last_win = {}
-            for draw_number, past in enumerate(past_draws, start=1):
-                last_win[past['member_id']] = draw_number
-            rounds = len(past_draws)
-            tickets = [choice for choice in choices for _ in range(min(5, rounds - last_win.get(choice['member_id'], 0) + 1))]
-            chosen = secrets.choice(tickets)['id']
-            db.execute('INSERT INTO draws VALUES (?,?,?)', (week, chosen, moment.isoformat()))
-            return {'ok': True, 'proposal_id': chosen, 'already_drawn': False}
+            chosen = pick(odds)
+            db.execute('INSERT INTO draws(week, proposal_id, drawn_at, odds) VALUES (?,?,?,?)',
+                       (week, chosen, moment.isoformat(), json.dumps(odds)))
+            return {'ok': True, 'proposal_id': chosen, 'already_drawn': False, 'odds': odds}
         elif path in ('/api/proposal', '/api/remove'):
             week = monday(moment)
             if data.get('week') != week:
