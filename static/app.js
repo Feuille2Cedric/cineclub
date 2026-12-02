@@ -146,7 +146,7 @@ function updateDraw(){
   const previous=[...state.draws].filter(d=>d.week<week).sort((a,b)=>a.week.localeCompare(b.week));
   const lastDraw=new Map();previous.forEach((d,i)=>{const winner=state.proposals.find(p=>p.id===d.proposal_id);if(winner)lastDraw.set(winner.member_id,i+1);});
   const rounds=previous.length;
-  $('#draw-odds').innerHTML='<small>Billets du tirage (maximum 5)</small>'+state.members.map(m=>(()=>{const n=Math.min(5,rounds-(lastDraw.get(m.id)||0)+1);return `<span style="--n:${n}">${esc(m.name)} <b>${n}</b></span>`})()).join('');
+  $('#draw-odds').innerHTML='<small>Billets du tirage (maximum 5)</small>'+state.members.map(m=>`<span>${esc(m.name)} <b>${Math.min(5,rounds-(lastDraw.get(m.id)||0)+1)}</b></span>`).join('');
 }
 $('#draw-week').onchange=updateDraw;
 $('#odds-help').onclick=()=>{const box=$('#draw-stats'),button=$('#odds-help');if(typeof box.showModal==='function')box.showModal();else box.setAttribute('open','');button.setAttribute('aria-expanded','true');};
@@ -155,16 +155,13 @@ $('#draw').onclick=async()=>{
   const week=$('#draw-week').value;
   if(!week||!confirm('Lancer le tirage de la session du '+pretty(week)+' ? Les propositions seront closes et le résultat définitif.'))return;
   $('#draw').disabled=true;
-  document.body.classList.add('is-drawing');
   try{
     const result=await api('/api/draw',{member_id:member,week});
     await refresh();
-    document.body.classList.remove('is-drawing');
-    const winnerBox=$('#winner');winnerBox.classList.remove('just-drawn');void winnerBox.offsetWidth;winnerBox.classList.add('just-drawn');
     const film=state.proposals.find(p=>p.id===result.proposal_id);
     toast((result.already_drawn?'Film déjà sélectionné : ':'Le film sélectionné : ')+(film?.title||''));
     if(film)openFilm(film.id);
-  }catch(e){toast(e.message);}finally{document.body.classList.remove('is-drawing');updateDraw();}
+  }catch(e){toast(e.message);}finally{updateDraw();}
 };
 $('#profile').onclick=()=>{member=null;try{localStorage.removeItem('cineclub.member');}catch{}render();};
 $('#add-member').onclick=()=>{$('#member-form').reset();$('#member-form .form-error').textContent='';$('#member-dialog').showModal();$('#member-form [name=name]').focus();};
