@@ -179,6 +179,16 @@ function updateDraw(){
 }
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const bonusDraws=()=>state.bonus_draws||[];
+function themeBadge(theme,film){
+  const c=theme&&window.themeCheck?.(theme,film);
+  if(!c||c.ok===null)return '';
+  return c.ok?'<em class="fit ok">✓ Colle au thème</em>':'<em class="fit ko">⚠ Ne semble pas coller au thème</em>';
+}
+function themeNote(theme,film){
+  const c=theme&&window.themeCheck?.(theme,film);
+  if(!c||!c.text)return '';
+  return `<span class="fit-note ${c.ok===true?'ok':c.ok===false?'ko':'unknown'}">${c.ok===true?'✓ Colle au thème « '+esc(theme)+' ». ':c.ok===false?'⚠ Ne semble pas coller au thème « '+esc(theme)+' ». ':''}${esc(c.text)}</span>`;
+}
 const themes=()=>state.themes||[];
 const themeOf=week=>themes().find(t=>t.week===week)?.theme||'';
 const nextTheme=()=>themes().find(t=>t.week>state.week);
@@ -186,7 +196,8 @@ function renderTheme(){
   // Semaine à thème : le thème remplace le titre normal. Rien n'est annoncé à l'avance.
   const current=themeOf(state.week), hint=$('#theme-hint');
   $('#week-view').classList.toggle('themed',!!current);
-  $('#week-eyebrow').innerHTML=current?'<i></i> SEMAINE À THÈME · PROPOSE UN FILM QUI COLLE AU THÈME':'<i></i> LA SÉLECTION DU CLUB';
+  const tagline=window.applyThemeDecor?.(current)||'PROPOSE UN FILM QUI COLLE AU THÈME';
+  $('#week-eyebrow').innerHTML=current?'<i></i> SEMAINE À THÈME · '+esc(tagline):'<i></i> LA SÉLECTION DU CLUB';
   $('#week-title').innerHTML=current?esc(current)+'<span>.</span>':'Cette semaine<span>.</span>';
   hint.hidden=!current;hint.innerHTML=current?`Semaine à thème : <b>${esc(current)}</b>`:'';
 }
@@ -295,20 +306,26 @@ $('#search').addEventListener('input',()=>{
   searchTimer=setTimeout(async()=>{
     searchController=new AbortController();$('#search-status').textContent='Recherche en cours…';
     try{
-      const data=await api('/api/search?q='+encodeURIComponent(q),undefined,searchController.signal);if(version!==searchVersion)return;
+      const theme=themeOf(state.week),data=await api('/api/search?q='+encodeURIComponent(q)+(window.themeKey?.(theme)==='premier'?'&first=1':''),undefined,searchController.signal);if(version!==searchVersion)return;
       $('#search-status').textContent=data.results.length?'Choisis ton film.':'Aucun film trouvé dans TMDB. Essaie un autre titre ou utilise l’ajout manuel.';
-      $('#results').innerHTML=data.results.map((f,i)=>`<button type="button" class="result" data-result="${i}">${f.poster?`<img src="${esc(f.poster)}" alt="">`:''}<span>${esc(f.title)}<small>${esc(f.year)}</small></span></button>`).join('');
-      $('#results').querySelectorAll('button').forEach(b=>b.onclick=()=>{selectedFilm=data.results[Number(b.dataset.result)];$('#selection').textContent=selectedFilm.title+' ('+selectedFilm.year+') sélectionné';$('#results').innerHTML='';$('#manual').open=false;$('#proposal-form').elements.title.value='';});
+      $('#results').innerHTML=data.results.map((f,i)=>`<button type="button" class="result" data-result="${i}">${f.poster?`<img src="${esc(f.poster)}" alt="">`:''}<span>${esc(f.title)}<small>${esc(f.year)}</small>${themeBadge(theme,f)}</span></button>`).join('');
+      $('#results').querySelectorAll('button').forEach(b=>b.onclick=()=>{selectedFilm=data.results[Number(b.dataset.result)];$('#selection').innerHTML=esc(selectedFilm.title+' ('+selectedFilm.year+') sélectionné')+themeNote(theme,selectedFilm);$('#results').innerHTML='';$('#manual').open=false;$('#proposal-form').elements.title.value='';});
     }catch(e){if(e.name!=='AbortError'&&version===searchVersion)$('#search-status').textContent=e.message;}
   },500);
 });
-$('#manual').addEventListener('input',()=>{selectedFilm=null;$('#selection').textContent='';});
+$('#manual').addEventListener('input',()=>{selectedFilm=null;const theme=themeOf(state.week);$('#selection').innerHTML=theme&&$('#proposal-form').elements.title.value.trim()?themeNote(theme,{}):'';});
 $('#proposal-form').onsubmit=async event=>{
   event.preventDefault();const form=event.target,button=form.querySelector('[type=submit]');button.disabled=true;
   try{
     const film=selectedFilm||{title:form.elements.title.value.trim(),year:form.elements.year.value.trim()};
     if(!film.title)throw new Error('Choisis un film dans la recherche ou saisis son titre.');
-    await api('/api/proposal',{...film,member_id:member,week:state.week});$('#proposal-dialog').close();await refresh();toast('Ton film est dans le chapeau.');
+    const theme=themeOf(state.week),check=window.themeCheck?.(theme,film);
+    if(check?.ok===false&&!confirm(`« ${film.title} » ne semble pas coller au thème « ${theme} ».
+${check.text}
+
+Le proposer quand même ?`)){button.disabled=false;return;}
+    const {genres,runtime,countries,keywords,first_film,...payload}=film;
+    await api('/api/proposal',{...payload,member_id:member,week:state.week});$('#proposal-dialog').close();await refresh();toast('Ton film est dans le chapeau.');
   }catch(e){form.querySelector('.form-error').textContent=e.message;}finally{button.disabled=false;}
 };
 for(let i=0;i<=10;i++)$('#rating-form').elements.score.add(new Option(i+' / 10',i));

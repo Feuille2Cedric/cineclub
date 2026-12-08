@@ -73,7 +73,7 @@ def initialize():
 
 START_TICKETS = 5
 THEME_IDEAS = ['Horreur', 'Science-fiction', 'Comédie', 'Film d’animation', 'Années 80', 'Thriller',
-               'Western', 'Film noir', 'Comédie musicale', 'Road movie', 'Film de casse', 'Cinéma asiatique',
+               'Western', 'Film noir', 'Comédie musicale', 'Film de casse', 'Cinéma asiatique',
                'Film de moins de 90 minutes', 'Premier film d’un réalisateur']
 
 
@@ -283,16 +283,37 @@ def trusted_store(value):
     return u.scheme == 'https' and u.hostname in ('itunes.apple.com', 'tv.apple.com')
 
 
-def search(query):
+def search(query, want_first=False):
     token = os.environ.get('TMDB_TOKEN','').strip()
     if not token: raise ValueError('TMDB_TOKEN n’est pas configuré sur le serveur local.')
-    url = 'https://api.themoviedb.org/3/search/movie?' + urlencode(dict(query=query,language='fr-FR',include_adult='false',page=1))
-    with urlopen(Request(url, headers={'Authorization':'Bearer '+token,'Accept':'application/json'}), timeout=15) as response:
-        payload = json.load(response)
-    return {'results': [dict(tmdb_id=r['id'], title=r.get('title',''), year=r.get('release_date','')[:4],
-                       overview=(r.get('overview') or '')[:5000],
-                       poster='https://image.tmdb.org/t/p/w500'+r['poster_path'] if r.get('poster_path') else '')
-                       for r in payload.get('results', []) if r.get('id') and r.get('title')][:15]}
+
+    def tmdb(path, **extra):
+        url = 'https://api.themoviedb.org/3/' + path + '?' + urlencode(dict(language='fr-FR', **extra))
+        try:
+            with urlopen(Request(url, headers={'Authorization':'Bearer '+token,'Accept':'application/json'}), timeout=15) as response:
+                return json.load(response)
+        except (URLError, OSError, ValueError):
+            return {}
+
+    payload = tmdb('search/movie', query=query, include_adult='false', page=1)
+    results = []
+    for r in [r for r in payload.get('results', []) if r.get('id') and r.get('title')][:15]:
+        d = tmdb('movie/%s' % r['id'], append_to_response='credits,keywords')
+        director = next((c for c in d.get('credits', {}).get('crew', []) if c.get('job') == 'Director'), {})
+        first_film = None
+        if want_first and director.get('id'):
+            directed = sorted((c for c in tmdb('person/%s/movie_credits' % director['id']).get('crew', [])
+                               if c.get('job') == 'Director' and c.get('release_date')), key=lambda c: c['release_date'])
+            first_film = directed[0]['id'] == r['id'] if directed else None
+        results.append(dict(tmdb_id=r['id'], title=r.get('title',''), year=r.get('release_date','')[:4],
+                            director=director.get('name',''), overview=(r.get('overview') or '')[:5000],
+                            poster='https://image.tmdb.org/t/p/w500'+r['poster_path'] if r.get('poster_path') else '',
+                            genres=[dict(id=g['id'], name=g['name']) for g in d.get('genres', [])],
+                            runtime=d.get('runtime') or 0,
+                            countries=sorted(set(d.get('origin_country', [])) | {c['iso_3166_1'] for c in d.get('production_countries', [])}),
+                            keywords=[k['name'].lower() for k in d.get('keywords', {}).get('keywords', [])],
+                            first_film=first_film))
+    return {'results': results}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -317,7 +338,7 @@ class Handler(SimpleHTTPRequestHandler):
                 query = parse_qs(parsed.query).get('q', [''])[0].strip()
                 if not 2 <= len(query) <= 160:
                     raise ValueError('Saisis au moins deux caractères.')
-                return self.reply(search(query))
+                return self.reply(search(query, parse_qs(parsed.query).get('first', [''])[0] == '1'))
             if parsed.path.startswith('/api/'):
                 return self.reply({'error':'Route inconnue.'},404)
             return super().do_GET()

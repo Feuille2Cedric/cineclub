@@ -81,7 +81,7 @@ end $$;
 create or replace function public.cine_theme_ideas() returns text[]
 language sql immutable set search_path='' as $$
  select array['Horreur','Science-fiction','Comédie','Film d’animation','Années 80','Thriller','Western',
-   'Film noir','Comédie musicale','Road movie','Film de casse','Cinéma asiatique',
+   'Film noir','Comédie musicale','Film de casse','Cinéma asiatique',
    'Film de moins de 90 minutes','Premier film d’un réalisateur'];
 $$;
 

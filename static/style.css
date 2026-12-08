@@ -96,3 +96,10 @@ dialog.draw-stats{position:fixed;inset:50% auto auto 50%;transform:translate(-50
 .tickets{flex-wrap:wrap;align-items:center}
 .tickets em{font-style:normal;font-size:10px;color:var(--muted);margin-left:2px}
 @media (max-width:700px){.admin-block{display:grid;align-items:start}#theme-form{min-width:0}.admin-block .primary{width:100%}}
+
+/* Vérification du thème dans la recherche */
+.result .fit{display:block;margin-top:4px;font-style:normal;font-size:11px;font-weight:600}
+.fit.ok,.fit-note.ok{color:#2f7d4f}
+.fit.ko,.fit-note.ko{color:#b4541e}
+.fit-note{display:block;margin-top:6px;font-size:12px;line-height:1.4}
+.fit-note.unknown{color:var(--muted)}
