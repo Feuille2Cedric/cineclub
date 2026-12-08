@@ -9,8 +9,10 @@ Dépôt : https://github.com/Feuille2Cedric/cineclub
 - Membres définis dans le code : **Cédric uniquement** pour le moment.
 - Une proposition de film par personne et par session, recherche TMDB avec affiches et résumés, ou saisie manuelle.
 - Tirage déclenché manuellement par le **profil Cédric (id 1)**, avec le bouton « Lancer le tirage au sort ». Aucun tirage automatique ni limite du dimanche soir.
-- Tirage équilibré, « malus qui s’efface » : un membre jamais tiré a 5 billets ; celui qui vient d’être tiré n’en a plus qu’1, puis il en regagne 1 à chaque session tirée où il propose sans être choisi, jusqu’à 5. Personne n’est jamais exclu.
+- Tirage avec billets, sans plafond : un membre jamais tiré commence avec 5 billets et gagne +1 billet à chaque session tirée où il propose sans être choisi. Celui qui est tiré retombe à 1 billet, puis remonte de la même façon. Personne n’est jamais exclu.
 - Avant le tirage, Cédric voit le nombre de billets et le pourcentage de chaque film. Le tirage est décidé par le serveur (hasard cryptographique), puis révélé par une animation. Les chances de chaque tirage sont conservées et consultables dans l’historique.
+- Tirage bonus : une fois par semaine, Cédric peut tirer un film supplémentaire parmi tous les anciens films proposés qui n’ont jamais été tirés (ni au tirage principal ni en bonus), à chances égales. Un même film proposé plusieurs fois ne compte qu’une fois.
+- Semaines à thème : une semaine à thème revient automatiquement toutes les 3 ou 4 semaines, avec un thème pioché dans une liste (horreur, science-fiction, animation…). La prochaine est annoncée à l’avance et Cédric peut changer le thème depuis la page Tirage.
 - Une session par semaine, du lundi au dimanche (Europe/Paris). Un tirage clôt ses propositions ; la nouvelle session ouvre le lundi. Les anciennes sessions non tirées restent accessibles à Cédric dans le sélecteur. Aucun report automatique des propositions.
 - Notes de 0 à 10, avis, état vu indépendant de la note, moyennes et mur d’affiches filtrable.
 - Toutes les propositions peuvent être notées, y compris celles qui ne sont pas tirées au sort.

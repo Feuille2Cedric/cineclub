@@ -74,3 +74,25 @@ dialog.draw-stats{position:fixed;inset:50% auto auto 50%;transform:translate(-50
 .reel-actions button{padding:12px 16px;border-radius:7px;border:1px solid var(--line);cursor:pointer}
 @media (max-width:560px){.reel{grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px}.reel-head h2{font-size:21px}.odds-row{grid-template-columns:36px 1fr auto;gap:10px}.odds-thumb{width:36px}.reel-actions button{flex:1}}
 @media (prefers-reduced-motion:reduce){.reel-card{transition:none}}
+
+/* Semaines à thème et tirage bonus */
+.theme-banner:empty{display:none}
+.theme-banner.active{margin:0 0 22px;padding:20px 24px;border-radius:12px;background:var(--ink);color:#fffdf7;display:grid;gap:4px}
+.theme-banner.active .eyebrow{color:#f3c9b9}
+.theme-banner.active strong{font-size:clamp(26px,5vw,40px);line-height:1.05;letter-spacing:-.5px}
+.theme-banner.active p{margin:0;color:#d9d6c9;font-size:13px}
+.theme-banner.upcoming{margin:0 0 18px;padding:10px 14px;border:1px dashed var(--line);border-radius:10px;font-size:12px;color:var(--muted)}
+.theme-banner.upcoming b{color:var(--ink)}
+.theme-hint{margin:0 0 14px;padding:10px 12px;border-radius:8px;background:var(--ink);color:#fffdf7;font-size:13px}
+.feature-bonus{border-style:dashed}
+.bonus-note{margin:-14px 0 10px;font-size:12px;color:var(--muted)}
+.admin-block{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;border-top:1px solid var(--line);padding:25px 0}
+.admin-block h2{margin:6px 0 4px;font-size:22px}
+.admin-block p{margin:0;color:var(--muted);font-size:13px}
+.admin-block #theme-target{margin-top:6px;color:var(--ink)}
+#theme-form{display:grid;gap:10px;min-width:240px}
+#theme-form select,#theme-custom{display:block;width:100%;margin-top:9px;padding:13px 14px;border:1px solid #dcded0;border-radius:7px;background:var(--white);color:var(--ink)}
+#theme-custom{margin-top:0}
+.tickets{flex-wrap:wrap;align-items:center}
+.tickets em{font-style:normal;font-size:10px;color:var(--muted);margin-left:2px}
+@media (max-width:700px){.admin-block{display:grid;align-items:start}#theme-form{min-width:0}.admin-block .primary{width:100%}}

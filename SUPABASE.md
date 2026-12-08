@@ -13,6 +13,8 @@ Si l’ancienne version était installée, réexécuter `schema.sql` : il conser
 
 **Tirage équilibré (décembre 2026)** : réexécuter `supabase/schema.sql` une fois. Il ajoute la colonne `odds` à `cine_draws` (chances conservées à chaque tirage) et met à jour `cine_mutate` (malus qui s’efface, hasard cryptographique). Les données existantes sont conservées ; les anciens tirages n’ont simplement pas de chances enregistrées.
 
+**Tirage bonus, thèmes et billets sans plafond (décembre 2026)** : réexécuter `supabase/schema.sql` une fois. Il ajoute les tables `cine_bonus_draws` et `cine_themes`, retire le plafond de 5 billets et met à jour `cine_state` et `cine_mutate`. Les données existantes et les chances déjà enregistrées sont conservées.
+
 ## 2. Recherche TMDB
 
 Dans Supabase > Edge Functions > Secrets, ajouter `TMDB_TOKEN` avec ton API Read Access Token TMDB. Déployer ensuite `supabase/functions/movie-search` avec la CLI ou depuis le dashboard. L’ajout manuel reste disponible.

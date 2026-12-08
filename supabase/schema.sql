@@ -24,6 +24,18 @@ alter table public.cine_proposals add column if not exists apple_id bigint check
 alter table public.cine_proposals add column if not exists store_url text not null default ''
  check(length(store_url)<=2000 and (store_url='' or store_url ~ '^https://(itunes[.]apple[.]com|tv[.]apple[.]com)/'));
 alter table public.cine_draws add column if not exists odds jsonb;
+create table if not exists public.cine_bonus_draws (
+ week date primary key check(extract(isodow from week)=1),
+ proposal_id bigint not null references public.cine_proposals(id),
+ drawn_at timestamptz not null default now(), pool_size integer not null check(pool_size>0)
+);
+create table if not exists public.cine_themes (
+ week date primary key check(extract(isodow from week)=1),
+ theme text not null check(length(btrim(theme)) between 1 and 60)
+);
+alter table public.cine_bonus_draws enable row level security;
+alter table public.cine_themes enable row level security;
+revoke all on public.cine_bonus_draws, public.cine_themes from anon, authenticated;
 alter table public.cine_proposals drop constraint if exists cine_proposals_poster_check;
 alter table public.cine_proposals add constraint cine_proposals_poster_check
  check(length(poster)<=500 and (poster='' or poster ~ '^https://(image[.]tmdb[.]org|([a-zA-Z0-9-]+[.])*mzstatic[.]com)/'));
@@ -66,15 +78,66 @@ do $$ declare job bigint; begin
  end if;
 end $$;
 
+create or replace function public.cine_theme_ideas() returns text[]
+language sql immutable set search_path='' as $$
+ select array['Horreur','Science-fiction','Comédie','Film d’animation','Années 80','Thriller','Western',
+   'Film noir','Comédie musicale','Road movie','Film de casse','Cinéma asiatique',
+   'Film de moins de 90 minutes','Premier film d’un réalisateur'];
+$$;
+
+-- Clé d'un film : identifiant TMDB, Apple, sinon titre normalisé + année.
+create or replace function public.cine_film_key(p public.cine_proposals) returns text
+language sql immutable set search_path='' as $$
+ select case when p.tmdb_id is not null then 'tmdb:'||p.tmdb_id
+             when p.apple_id is not null then 'apple:'||p.apple_id
+             else 'title:'||btrim(regexp_replace(lower(p.title),'[^[:alnum:]]+',' ','g'))||'|'||p.year end;
+$$;
+
+-- Anciens films proposés jamais tirés (ni au tirage principal ni en bonus), un par film.
+create or replace function public.cine_bonus_pool(w date) returns setof bigint
+language sql stable security definer set search_path='' as $$
+ with picked as (
+   select public.cine_film_key(p) as k from public.cine_proposals p
+   where p.id in (select proposal_id from public.cine_draws union select proposal_id from public.cine_bonus_draws)
+ ), candidates as (
+   select public.cine_film_key(p) as k,min(p.id) as id from public.cine_proposals p where p.week<w group by 1
+ )
+ select c.id from candidates c where c.k not in (select k from picked) order by c.id;
+$$;
+
+-- Une semaine à thème toutes les 3 ou 4 semaines, toujours une planifiée d'avance.
+create or replace function public.cine_ensure_themes(w date) returns void
+language plpgsql security definer set search_path='' as $$
+declare latest date; last_theme text; ideas text[] := public.cine_theme_ideas();
+begin
+ select week,theme into latest,last_theme from public.cine_themes order by week desc limit 1;
+ if not found then
+   insert into public.cine_themes values(w+7,ideas[1+floor(random()*array_length(ideas,1))::int]);
+   return;
+ end if;
+ while latest<=w loop
+   latest := latest+7*(3+floor(random()*2)::int);
+   select t into last_theme from unnest(ideas) t where t<>last_theme order by random() limit 1;
+   insert into public.cine_themes values(latest,last_theme);
+ end loop;
+end;
+$$;
+
 create or replace function public.cine_state() returns jsonb
 language plpgsql security definer set search_path='' as $$
 begin
+ perform pg_advisory_xact_lock(73350335);
+ perform public.cine_ensure_themes(public.cine_week());
  return jsonb_build_object(
    'members',(select coalesce(jsonb_agg(to_jsonb(m) order by id),'[]'::jsonb) from public.cine_members m where active),
    'week',public.cine_week(),'draw_admin_id',1,'server_time',now(),
    'proposals',(select coalesce(jsonb_agg(to_jsonb(p) order by week desc,id),'[]'::jsonb) from public.cine_proposals p),
    'draws',(select coalesce(jsonb_agg(to_jsonb(d) order by week desc),'[]'::jsonb) from public.cine_draws d),
-   'ratings',(select coalesce(jsonb_agg(to_jsonb(r)),'[]'::jsonb) from public.cine_ratings r));
+   'ratings',(select coalesce(jsonb_agg(to_jsonb(r)),'[]'::jsonb) from public.cine_ratings r),
+   'bonus_draws',(select coalesce(jsonb_agg(to_jsonb(b) order by week desc),'[]'::jsonb) from public.cine_bonus_draws b),
+   'themes',(select coalesce(jsonb_agg(to_jsonb(t) order by week),'[]'::jsonb) from public.cine_themes t),
+   'theme_ideas',to_jsonb(public.cine_theme_ideas()),
+   'bonus_pool',(select count(*) from public.cine_bonus_pool(public.cine_week())));
 end;
 $$;
 
@@ -100,8 +163,8 @@ begin
    end if;
    select d.proposal_id,d.odds into chosen,draw_odds from public.cine_draws d where d.week=w;
    if found then return jsonb_build_object('ok',true,'proposal_id',chosen,'already_drawn',true,'odds',draw_odds); end if;
-   -- Malus qui s'efface : jamais tiré = 5 billets ; tiré = 1 billet, puis +1 par
-   -- session tirée ensuite où le membre a proposé sans être choisi (maximum 5).
+   -- Billets sans plafond : jamais tiré = 5 billets, +1 par session tirée où le membre a proposé ;
+   -- déjà tiré = 1 billet, +1 par session tirée depuis où il a proposé sans être choisi.
    with past as (
      select d.week,p.member_id as winner
      from public.cine_draws d join public.cine_proposals p on p.id=d.proposal_id
@@ -110,10 +173,9 @@ begin
      select winner as member_id,max(week) as week from past group by winner
    ), candidates as (
      select p.id,p.member_id,
-       case when l.week is null then 5
-       else least(5,1+(select count(*) from past x join public.cine_proposals q
-                       on q.week=x.week and q.member_id=p.member_id where x.week>l.week))
-       end::bigint as tickets
+       (case when l.week is null then 5 else 1 end
+        +(select count(*) from past x join public.cine_proposals q
+          on q.week=x.week and q.member_id=p.member_id where l.week is null or x.week>l.week))::bigint as tickets
      from public.cine_proposals p left join last_win l on l.member_id=p.member_id
      where p.week=w
    )
@@ -129,6 +191,24 @@ begin
    where s.upper_bound>target order by s.upper_bound limit 1;
    insert into public.cine_draws(week,proposal_id,drawn_at,odds) values(w,chosen,clock_timestamp(),draw_odds);
    return jsonb_build_object('ok',true,'proposal_id',chosen,'already_drawn',false,'odds',draw_odds);
+ elsif action='/api/bonus' then
+   if m<>1 then raise exception 'Seul Cédric peut lancer le tirage bonus.'; end if;
+   w := public.cine_week();
+   if (data->>'week') is distinct from w::text then raise exception 'Cette session est fermée. Actualise la page.'; end if;
+   select b.proposal_id,b.pool_size into chosen,total from public.cine_bonus_draws b where b.week=w;
+   if found then return jsonb_build_object('ok',true,'proposal_id',chosen,'already_drawn',true,'pool_size',total); end if;
+   select count(*) into total from public.cine_bonus_pool(w);
+   if total=0 then raise exception 'Aucun ancien film à tirer : tous ont déjà été choisis.'; end if;
+   target := ('x'||left(replace(gen_random_uuid()::text,'-',''),12))::bit(48)::bigint % total;
+   select id into chosen from public.cine_bonus_pool(w) id offset target limit 1;
+   insert into public.cine_bonus_draws(week,proposal_id,drawn_at,pool_size) values(w,chosen,clock_timestamp(),total);
+   return jsonb_build_object('ok',true,'proposal_id',chosen,'already_drawn',false,'pool_size',total);
+ elsif action='/api/theme' then
+   if m<>1 then raise exception 'Seul Cédric peut changer le thème.'; end if;
+   w := (data->>'week')::date;
+   if jsonb_typeof(data->'theme') is distinct from 'string' or length(btrim(data->>'theme')) not between 1 and 60 then raise exception 'Thème invalide.'; end if;
+   if w is null or w<public.cine_week() or not exists(select 1 from public.cine_themes where week=w) then raise exception 'Semaine à thème introuvable.'; end if;
+   update public.cine_themes set theme=btrim(data->>'theme') where week=w;
  elsif action in ('/api/proposal','/api/remove') then
    w := public.cine_week();
    if (data->>'week') is distinct from w::text then raise exception 'Cette session est fermée. Actualise la page.'; end if;
@@ -155,6 +235,7 @@ exception when unique_violation then
 end;
 $$;
 revoke all on function public.cine_deadline(date),public.cine_week(),public.cine_draw_due(),public.cine_state(),public.cine_mutate(text,jsonb) from public,anon,authenticated;
+revoke all on function public.cine_theme_ideas(),public.cine_film_key(public.cine_proposals),public.cine_bonus_pool(date),public.cine_ensure_themes(date) from public,anon,authenticated;
 grant execute on function public.cine_state(),public.cine_mutate(text,jsonb) to anon,authenticated;
 commit;
 

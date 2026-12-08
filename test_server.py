@@ -53,24 +53,69 @@ class CineTest(unittest.TestCase):
         # 2 tiré le 14/09 puis a proposé le 21/09 -> 2 billets ; 3 vient d'être tiré -> 1 billet
         self.assertEqual(self.tickets('2026-09-28'), {1: 2, 2: 2, 3: 1})
 
-    def test_tickets_never_drawn_and_cap(self):
+    def test_tickets_keep_rising_without_cap(self):
         weeks = [(f'2026-0{m}-{d:02d}', [1, 2], 1) for m, d in [(6,1),(6,8)]]
         weeks += [(w, [1, 2, 3], 3) for w in ['2026-06-15','2026-06-22','2026-06-29','2026-07-06','2026-07-13','2026-07-20','2026-07-27']]
         weeks.append(('2026-08-03', [1, 2, 3], None))
         self.seed(weeks)
-        self.assertEqual(self.tickets('2026-08-03'), {1: 5, 2: 5, 3: 1})
+        # 1 : tiré le 08/06 puis 7 sessions perdues -> 8 ; 2 : jamais tiré, 9 sessions perdues -> 5+9 = 14
+        self.assertEqual(self.tickets('2026-08-03'), {1: 8, 2: 14, 3: 1})
 
     def test_draw_stores_odds_and_respects_weights(self):
         self.seed([('2026-09-28',[1,2],1), ('2026-10-05',[1,2],None)])
         with patch('server.secrets.randbelow', return_value=0) as rb:
             result = server.mutate('/api/draw', dict(member_id=1, week=self.week), self.close)
-        rb.assert_called_once_with(6)
-        self.assertEqual([o['tickets'] for o in result['odds']], [1, 5])
+        rb.assert_called_once_with(7)
+        self.assertEqual([o['tickets'] for o in result['odds']], [1, 6])
         draw = [d for d in server.snapshot()['draws'] if d['week'] == self.week][0]
         self.assertEqual(draw['odds'], result['odds'])
         again = server.mutate('/api/draw', dict(member_id=1, week=self.week), self.close)
         self.assertTrue(again['already_drawn'])
         self.assertEqual(again['odds'], result['odds'])
+
+    def test_bonus_draw_from_old_never_drawn_films(self):
+        self.seed([('2026-09-21',[1,2,3],1), ('2026-09-28',[1,2,3],2), ('2026-10-05',[1],None)])
+        with server.connect() as db:
+            # Doublon : même film proposé deux fois -> une seule chance
+            db.execute("UPDATE proposals SET title='Film 3 2026-09-21' WHERE week='2026-09-28' AND member_id=3")
+            pool = server.bonus_pool(db, self.week)
+            titles = sorted(r[0] for r in db.execute('SELECT title FROM proposals WHERE id IN (%s)' % ','.join('?' * len(pool)), pool))
+        self.assertEqual(titles, ['Film 1 2026-09-28', 'Film 2 2026-09-21', 'Film 3 2026-09-21'])
+        result = server.mutate('/api/bonus', dict(member_id=1, week=self.week), self.close - timedelta(days=1))
+        self.assertEqual(result['pool_size'], 3)
+        again = server.mutate('/api/bonus', dict(member_id=1, week=self.week), self.close - timedelta(days=1))
+        self.assertTrue(again['already_drawn'])
+        self.assertEqual(again['proposal_id'], result['proposal_id'])
+        with server.connect() as db:
+            self.assertEqual(len(server.bonus_pool(db, '2026-10-12')), 3)
+        with patch.object(server, 'MEMBERS', [(1, 'Cédric'), (2, 'Alice')]):
+            with self.assertRaises(ValueError):
+                server.mutate('/api/bonus', dict(member_id=2, week='2026-10-12'), self.close + timedelta(days=1))
+
+    def test_bonus_draw_empty_pool(self):
+        with self.assertRaises(ValueError):
+            server.mutate('/api/bonus', dict(member_id=1, week=self.week), self.close - timedelta(days=1))
+
+    def test_theme_every_three_or_four_weeks(self):
+        with server.connect() as db:
+            server.ensure_themes(db, '2026-10-05')
+            first = db.execute('SELECT week FROM themes').fetchall()
+            self.assertEqual([r[0] for r in first], ['2026-10-12'])
+            for week in ['2026-10-12', '2026-10-19', '2026-11-09', '2026-12-28']:
+                server.ensure_themes(db, week)
+            rows = db.execute('SELECT week, theme FROM themes ORDER BY week').fetchall()
+        weeks = [server.date.fromisoformat(r[0]) for r in rows]
+        self.assertTrue(all((b - a).days in (21, 28) for a, b in zip(weeks, weeks[1:])))
+        self.assertGreater(rows[-1][0], '2026-12-28')
+        self.assertTrue(all(a[1] != b[1] for a, b in zip(rows, rows[1:])))
+
+    def test_only_cedric_changes_upcoming_theme(self):
+        snap = server.snapshot()
+        week = snap['themes'][-1]['week']
+        server.mutate('/api/theme', dict(member_id=1, week=week, theme='Horreur'))
+        self.assertEqual(server.snapshot()['themes'][-1]['theme'], 'Horreur')
+        with self.assertRaises(ValueError):
+            server.mutate('/api/theme', dict(member_id=1, week='2020-01-06', theme='Western'))
 
     def test_draw_once_even_concurrently(self):
         self.propose()

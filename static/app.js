@@ -17,16 +17,16 @@ function card(film){
   const scoreButtons=Array.from({length:11},(_,n)=>`<button type="button" data-quick-score="${n}" data-film="${film.id}" class="${myRating?.score===n?'selected':''}" aria-pressed="${myRating?.score===n}">${n}</button>`).join('');
   return `<article class="card"><div class="card-top"><span class="proposer"><span class="avatar" style="--tint:${memberTint(film.member_id)};background:${memberTint(film.member_id)}">${esc(name(film.member_id)[0])}</span>${esc(name(film.member_id))}</span><span class="card-number">${esc(film.year)}</span></div><button class="cover" data-film="${film.id}" aria-label="Voir et noter ${esc(film.title)}">${picture(film)}</button><div class="card-body"><div class="album-info"><h2>${esc(film.title)}</h2><p class="artist">${film.director?'Un film de '+esc(film.director):'Réalisateur non renseigné'}</p></div><div class="rating"><div class="rating-heading"><span>${myRating?.seen?'Vu':'À voir'}</span><span class="personal-score">${myRating?.score!=null?'Ma note : '+myRating.score+'/10':'À noter'}</span></div><div class="scores" role="group" aria-label="Ma note pour ${esc(film.title)}">${scoreButtons}</div><label class="seen-toggle"><input type="checkbox" data-seen="${film.id}" ${myRating?.seen?'checked':''}> J’ai vu ce film</label></div><div class="reviews">${state.ratings.filter(r=>r.proposal_id===film.id&&r.review).map(r=>`<p class="review-chip"><strong>${esc(name(r.member_id))}${r.score!=null?' · '+r.score+'/10':''}</strong>${esc(r.review)}</p>`).join('')}</div></div><div class="rating-footer"><span class="average-label"><b>${average}</b> · ${scores.length} avis</span>${film.member_id===member&&isOpen?`<button class="delete-album" data-remove="${film.id}" aria-label="Retirer ma proposition">Retirer</button>`:''}</div></article>`;
 }
-function feature(draw){
+function feature(draw,kind){
   const film=state.proposals.find(f=>f.id===draw.proposal_id);
   if(!film)return '';
   const scores=state.ratings.filter(r=>r.proposal_id===film.id&&r.score!=null), average=scores.length?(scores.reduce((n,r)=>n+r.score,0)/scores.length).toLocaleString('fr-FR',{maximumFractionDigits:1}):null;
-  return `<article class="feature"><div class="feature-poster">${picture(film)}</div><div class="feature-copy"><span class="eyebrow"><i></i> LE CHOIX DE LA SEMAINE · ${esc(pretty(draw.week))}</span><h2>${esc(film.title)}</h2><p class="feature-director">${film.director?'Un film de '+esc(film.director):'Réalisateur non renseigné'}</p><p class="feature-meta">${esc(film.year)} · Proposé par ${esc(name(film.member_id))}</p>${film.overview?`<p class="feature-overview">${esc(film.overview)}</p>`:''}<div class="feature-rating"><strong>${average===null?'—':average+'/10'}</strong><span>${scores.length} note${scores.length===1?'':'s'} du club</span><span class="seen-count">${state.ratings.filter(r=>r.proposal_id===film.id&&r.seen).length} membre(s) l’ont vu</span></div><button class="primary" data-film="${film.id}">Voir la fiche et noter</button></div></article>`;
+  return `<article class="feature${kind==='bonus'?' feature-bonus':''}"><div class="feature-poster">${picture(film)}</div><div class="feature-copy"><span class="eyebrow"><i></i> ${kind==='bonus'?'FILM BONUS':'LE CHOIX DE LA SEMAINE'} · ${esc(pretty(draw.week))}${themeOf(draw.week)&&kind!=='bonus'?' · THÈME : '+esc(themeOf(draw.week).toLocaleUpperCase('fr')):''}</span><h2>${esc(film.title)}</h2><p class="feature-director">${film.director?'Un film de '+esc(film.director):'Réalisateur non renseigné'}</p><p class="feature-meta">${esc(film.year)} · Proposé par ${esc(name(film.member_id))}</p>${film.overview?`<p class="feature-overview">${esc(film.overview)}</p>`:''}<div class="feature-rating"><strong>${average===null?'—':average+'/10'}</strong><span>${scores.length} note${scores.length===1?'':'s'} du club</span><span class="seen-count">${state.ratings.filter(r=>r.proposal_id===film.id&&r.seen).length} membre(s) l’ont vu</span></div><button class="primary" data-film="${film.id}">Voir la fiche et noter</button></div></article>`;
 }
 function renderWall(){
   const filter=$('#filter').value, query=$('#wall-search').value.trim().toLocaleLowerCase('fr');
   const filtered=state.proposals.filter(f=>{
-  const r=mine(f.id);return f.title.toLocaleLowerCase('fr').includes(query)&&(filter==='all'||filter==='unseen'&&!r?.seen||filter==='seen'&&r?.seen&&r.score==null||filter==='rated'&&r?.score!=null||filter==='selected'&&state.draws.some(d=>d.proposal_id===f.id));
+  const r=mine(f.id);return f.title.toLocaleLowerCase('fr').includes(query)&&(filter==='all'||filter==='unseen'&&!r?.seen||filter==='seen'&&r?.seen&&r.score==null||filter==='rated'&&r?.score!=null||filter==='selected'&&(state.draws.some(d=>d.proposal_id===f.id)||bonusDraws().some(d=>d.proposal_id===f.id)));
   });
   const unique=new Map();
   for(const film of filtered){
@@ -68,6 +68,9 @@ function render(){
   $('#member-avatars').innerHTML=state.members.map(m=>`<span class="avatar" style="--tint:${memberTint(m.id)}" title="${esc(m.name)}">${esc(m.name[0])}</span>`).join('');
   const currentDraw=state.draws.find(d=>d.week===state.week);
   $('#winner').innerHTML=currentDraw?feature(currentDraw):'';
+  const currentBonus=bonusDraws().find(d=>d.week===state.week);
+  $('#bonus-winner').innerHTML=currentBonus?feature(currentBonus,'bonus'):'';
+  renderTheme();renderAdmin();
   const waiting=state.members.filter(m=>!proposals.some(p=>p.member_id===m.id));
   $('#proposals').innerHTML=proposals.map(card).join('')+waiting.map(m=>`<article class="empty-card"><span class="waiting-avatar" style="background:${memberTint(m.id)}">${esc(m.name[0])}</span><h2>${esc(m.name)}</h2><p>${m.id===member?'À toi de proposer la prochaine découverte.':'Sa proposition arrive bientôt.'}</p></article>`).join('');
   fitProposalColumns();
@@ -78,7 +81,8 @@ function render(){
     const key=film.tmdb_id?`tmdb:${film.tmdb_id}`:`title:${titleKey}:${film.year||''}`;
     if(seenFilms.has(key))continue;seenFilms.add(key);uniqueDraws.push(draw);
   }
-  $('#history').innerHTML=uniqueDraws.length?uniqueDraws.map(d=>`<section class="archive">${feature(d)}${historyOdds(d)}</section>`).join(''):'<div class="empty">Les séances apparaîtront ici après le premier tirage.</div>';
+  const archive=[...uniqueDraws.map(d=>({d,kind:'main'})),...bonusDraws().map(d=>({d,kind:'bonus'}))].sort((a,b)=>b.d.week.localeCompare(a.d.week)||(a.kind==='main'?-1:1));
+  $('#history').innerHTML=archive.length?archive.map(({d,kind})=>`<section class="archive">${feature(d,kind)}${kind==='main'?historyOdds(d):`<p class="bonus-note">Tiré à chances égales parmi ${d.pool_size} ancien${d.pool_size>1?'s':''} film${d.pool_size>1?'s':''} jamais choisi${d.pool_size>1?'s':''}.</p>`}</section>`).join(''):'<div class="empty">Les séances apparaîtront ici après le premier tirage.</div>';
   renderWall();
 }
 function fitProposalColumns(){
@@ -128,22 +132,22 @@ document.addEventListener('change',async event=>{
   try{await api('/api/rating',{member_id:member,proposal_id:filmId,seen:input.checked,score:input.checked?(current?.score??null):null,review:current?.review||''});await refresh();}
   catch(e){input.checked=!input.checked;toast(e.message);}
 });
-/* Tirage : malus qui s'efface (même règle que server.py et supabase/schema.sql).
-   Jamais tiré = 5 billets ; tiré = 1 billet, puis +1 par session tirée ensuite
-   où la personne a proposé sans être choisie, jusqu'à 5. */
-const MAX_TICKETS=5;
+/* Billets sans plafond (même règle que server.py et supabase/schema.sql).
+   Jamais tiré = 5 billets, +1 par session tirée où la personne a proposé ;
+   déjà tiré = 1 billet, +1 par session tirée depuis où elle a proposé sans être choisie. */
+const START_TICKETS=5, ICONS_SHOWN=10;
 const parseOdds=o=>{if(typeof o!=='string')return Array.isArray(o)?o:null;try{const v=JSON.parse(o);return Array.isArray(v)?v:null;}catch{return null;}};
 function drawOdds(week){
   const past=[...state.draws].filter(d=>d.week<week).sort((a,b)=>a.week.localeCompare(b.week)).map(d=>({week:d.week,winner:state.proposals.find(p=>p.id===d.proposal_id)?.member_id}));
   const proposed=(memberId,w)=>state.proposals.some(q=>q.week===w&&q.member_id===memberId);
   return state.proposals.filter(p=>p.week===week).sort((a,b)=>a.id-b.id).map(p=>{
     const last=past.map(x=>x.winner).lastIndexOf(p.member_id);
-    const tickets=last<0?MAX_TICKETS:Math.min(MAX_TICKETS,1+past.slice(last+1).filter(x=>proposed(p.member_id,x.week)).length);
+    const tickets=(last<0?START_TICKETS:1)+past.slice(last+1).filter(x=>proposed(p.member_id,x.week)).length;
     return {proposal_id:p.id,member_id:p.member_id,tickets};
   });
 }
 const percent=(n,total)=>total?(n/total*100).toLocaleString('fr-FR',{maximumFractionDigits:1})+' %':'—';
-const ticketIcons=n=>'<span class="tickets" aria-hidden="true">'+Array.from({length:MAX_TICKETS},(_,i)=>`<i class="${i<n?'on':''}"></i>`).join('')+'</span>';
+const ticketIcons=n=>'<span class="tickets" aria-hidden="true">'+Array.from({length:Math.min(n,ICONS_SHOWN)},()=>'<i class="on"></i>').join('')+(n>ICONS_SHOWN?`<em>+${n-ICONS_SHOWN}</em>`:'')+'</span>';
 function oddsList(odds,winnerId){
   const total=odds.reduce((n,o)=>n+o.tickets,0);
   return '<ol class="odds-list">'+odds.map(o=>{
@@ -159,7 +163,7 @@ function historyOdds(draw){
 function renderDrawStats(week){
   const box=$('#draw-stats'); if(!box)return;
   const odds=week?drawOdds(week):[], total=odds.reduce((n,o)=>n+o.tickets,0);
-  box.innerHTML='<button type="button" class="close odds-close" aria-label="Fermer">×</button><div class="draw-stats-head"><span class="eyebrow"><i></i> ÉQUILIBRE DU TIRAGE</span><h2>Les chances de chacun</h2><p>Celui qui vient d’être tiré n’a plus qu’un billet. Il en regagne un à chaque session où il propose sans être tiré, jusqu’à '+MAX_TICKETS+'. Personne n’est jamais exclu.</p></div><div class="draw-stats-grid">'+state.members.map(m=>{
+  box.innerHTML='<button type="button" class="close odds-close" aria-label="Fermer">×</button><div class="draw-stats-head"><span class="eyebrow"><i></i> ÉQUILIBRE DU TIRAGE</span><h2>Les chances de chacun</h2><p>Chacun commence avec '+START_TICKETS+' billets et en gagne un à chaque session où il propose sans être tiré, sans limite. Celui qui est tiré retombe à 1 billet. Personne n’est jamais exclu.</p></div><div class="draw-stats-grid">'+state.members.map(m=>{
     const wins=state.draws.filter(d=>state.proposals.find(p=>p.id===d.proposal_id)?.member_id===m.id).length;
     const entry=odds.find(o=>o.member_id===m.id);
     return `<article class="draw-stat"><span class="avatar" style="background:${memberTint(m.id)}">${esc(m.name[0])}</span><div><strong>${esc(m.name)}</strong><small>${wins} sélection${wins===1?'':'s'} · ${entry?entry.tickets+' billet'+(entry.tickets>1?'s':''):'pas de proposition'}</small></div><b>${entry?percent(entry.tickets,total):'—'}</b></article>`;
@@ -170,16 +174,79 @@ function updateDraw(){
   renderDrawStats(week);
   const odds=week?drawOdds(week):[];
   $('#draw').disabled=!week||!odds.length;
-  $('#draw-help').textContent=odds.length?odds.length+' proposition'+(odds.length>1?'s':'')+' · le dernier film tiré n’a qu’un billet, puis en regagne un par session.':'Aucune session avec des propositions en attente de tirage.';
+  $('#draw-help').textContent=odds.length?odds.length+' proposition'+(odds.length>1?'s':'')+' · +1 billet par session perdue, retour à 1 quand on est tiré.':'Aucune session avec des propositions en attente de tirage.';
   $('#draw-odds').innerHTML=odds.length?'<small>Chances de chaque film</small>'+oddsList(odds):'';
 }
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-async function playDraw(odds,winnerId){
+const bonusDraws=()=>state.bonus_draws||[];
+const themes=()=>state.themes||[];
+const themeOf=week=>themes().find(t=>t.week===week)?.theme||'';
+const nextTheme=()=>themes().find(t=>t.week>state.week);
+function renderTheme(){
+  const current=themeOf(state.week), next=nextTheme(), box=$('#theme-banner'), hint=$('#theme-hint');
+  if(current){
+    box.className='theme-banner active';
+    box.innerHTML=`<span class="eyebrow"><i></i> SEMAINE À THÈME</span><strong>${esc(current)}</strong><p>Propose un film qui colle au thème.</p>`;
+  }else if(next){
+    box.className='theme-banner upcoming';
+    box.innerHTML=`<span>Prochaine semaine à thème : <b>${esc(next.theme)}</b> · semaine du ${esc(pretty(next.week))}</span>`;
+  }else{box.className='theme-banner';box.innerHTML='';}
+  hint.hidden=!current;hint.innerHTML=current?`Semaine à thème : <b>${esc(current)}</b>`:'';
+}
+function renderAdmin(){
+  const admin=member===state.draw_admin_id;
+  const bonusBox=$('#bonus-admin'), themeBox=$('#theme-admin');
+  bonusBox.hidden=!admin||state.bonus_pool===undefined;
+  themeBox.hidden=!admin||!themes().length;
+  if(!bonusBox.hidden){
+    const done=bonusDraws().find(d=>d.week===state.week), film=done&&state.proposals.find(p=>p.id===done.proposal_id);
+    $('#bonus-help').textContent=done?`Film bonus de la semaine : ${film?.title||''}.`:state.bonus_pool?`${state.bonus_pool} ancien${state.bonus_pool>1?'s':''} film${state.bonus_pool>1?'s':''} jamais tiré${state.bonus_pool>1?'s':''}, chances égales. Une fois par semaine.`:'Aucun ancien film à tirer : tous ont déjà été choisis.';
+    $('#bonus-draw').disabled=!!done||!state.bonus_pool;
+  }
+  if(!themeBox.hidden){
+    const target=themes().find(t=>t.week===state.week)||nextTheme();
+    if(!target){themeBox.hidden=true;return;}
+    $('#theme-target').textContent=(target.week===state.week?'Cette semaine':'Semaine du '+pretty(target.week))+' · thème actuel : '+target.theme;
+    $('#theme-week').value=target.week;
+    const ideas=state.theme_ideas||[];
+    if($('#theme-choice').dataset.ideas!==ideas.join('|')){
+      $('#theme-choice').innerHTML=ideas.map(t=>`<option>${esc(t)}</option>`).join('')+'<option value="">Autre…</option>';
+      $('#theme-choice').dataset.ideas=ideas.join('|');
+    }
+    if(document.activeElement!==$('#theme-choice'))$('#theme-choice').value=ideas.includes(target.theme)?target.theme:'';
+    $('#theme-custom').hidden=$('#theme-choice').value!=='';
+    if($('#theme-custom').hidden)$('#theme-custom').value='';
+  }
+}
+$('#theme-choice').onchange=()=>{$('#theme-custom').hidden=$('#theme-choice').value!=='';if(!$('#theme-custom').hidden)$('#theme-custom').focus();};
+$('#theme-form').onsubmit=async event=>{
+  event.preventDefault();
+  const theme=($('#theme-choice').value||$('#theme-custom').value).trim();
+  if(!theme)return toast('Choisis ou écris un thème.');
+  try{await api('/api/theme',{member_id:member,week:$('#theme-week').value,theme});await refresh();toast('Thème enregistré : '+theme);}
+  catch(e){toast(e.message);}
+};
+$('#bonus-draw').onclick=async()=>{
+  if(!confirm('Lancer le tirage bonus parmi les anciens films jamais tirés ? Le résultat est définitif pour cette semaine.'))return;
+  $('#bonus-draw').disabled=true;
+  const picked=new Set([...state.draws,...bonusDraws()].map(d=>d.proposal_id));
+  const candidates=state.proposals.filter(p=>p.week<state.week&&!picked.has(p.id)).map(p=>p.id);
+  try{
+    const result=await api('/api/bonus',{member_id:member,week:state.week});
+    await refresh();
+    const film=state.proposals.find(p=>p.id===result.proposal_id);
+    if(result.already_drawn||!film){toast('Film bonus déjà tiré : '+(film?.title||''));return;}
+    const others=(result.pool||candidates).filter(id=>id!==film.id).sort(()=>Math.random()-.5).slice(0,11);
+    const shown=[...others,film.id].sort(()=>Math.random()-.5).map(id=>({proposal_id:id,member_id:state.proposals.find(p=>p.id===id)?.member_id,tickets:1}));
+    await playDraw(shown,film.id,{bonus:true,poolSize:result.pool_size,eyebrow:'TIRAGE BONUS',spinning:'On fouille dans les anciens films…',title:'Le film bonus'});
+  }catch(e){toast(e.message);}finally{renderAdmin();}
+};
+async function playDraw(odds,winnerId,opts={}){
   const box=$('#draw-reel'); if(!box)return;
   const films=odds.map(o=>({...o,film:state.proposals.find(p=>p.id===o.proposal_id)})).filter(o=>o.film);
   const winner=films.find(o=>o.proposal_id===winnerId); if(!winner)return openFilm(winnerId);
   const total=odds.reduce((n,o)=>n+o.tickets,0);
-  box.innerHTML=`<div class="reel-head"><span class="eyebrow"><i></i> TIRAGE AU SORT</span><h2 id="reel-title">Les billets tournent…</h2></div><div class="reel">${films.map(o=>`<div class="reel-card" data-reel="${o.proposal_id}"><span class="reel-poster">${picture(o.film)}</span><strong>${esc(o.film.title)}</strong><small>${o.tickets} billet${o.tickets>1?'s':''}</small></div>`).join('')}</div><div class="reel-result" aria-live="polite" hidden></div>`;
+  box.innerHTML=`<div class="reel-head"><span class="eyebrow"><i></i> ${opts.eyebrow||'TIRAGE AU SORT'}</span><h2 id="reel-title">${opts.spinning||'Les billets tournent…'}</h2></div><div class="reel">${films.map(o=>`<div class="reel-card" data-reel="${o.proposal_id}"><span class="reel-poster">${picture(o.film)}</span><strong>${esc(o.film.title)}</strong>${opts.bonus?'':`<small>${o.tickets} billet${o.tickets>1?'s':''}</small>`}</div>`).join('')}</div><div class="reel-result" aria-live="polite" hidden></div>`;
   if(box.parentElement!==document.body)document.body.append(box);
   if(typeof box.showModal==='function')box.showModal();else box.setAttribute('open','');
   const cards=[...box.querySelectorAll('.reel-card')], target=films.indexOf(winner);
@@ -192,9 +259,9 @@ async function playDraw(odds,winnerId){
     }
   }
   cards.forEach((c,j)=>{c.classList.remove('lit');c.classList.toggle('won',j===target);c.classList.toggle('lost',j!==target);});
-  $('#reel-title').textContent='Le film de la semaine';
+  $('#reel-title').textContent=opts.title||'Le film de la semaine';
   const result=box.querySelector('.reel-result');
-  result.innerHTML=`<p><strong>${esc(winner.film.title)}</strong>, proposé par ${esc(name(winner.member_id))}, tiré avec ${winner.tickets} billet${winner.tickets>1?'s':''} sur ${total} (${percent(winner.tickets,total)}).</p><div class="reel-actions"><button type="button" class="secondary reel-close">Fermer</button><button type="button" class="primary reel-open" data-reel-film="${winner.proposal_id}">Voir la fiche et noter</button></div>`;
+  result.innerHTML=`<p><strong>${esc(winner.film.title)}</strong>, proposé par ${esc(name(winner.member_id))}, ${opts.bonus?`tiré à chances égales parmi ${opts.poolSize} ancien${opts.poolSize>1?'s':''} film${opts.poolSize>1?'s':''}`:`tiré avec ${winner.tickets} billet${winner.tickets>1?'s':''} sur ${total} (${percent(winner.tickets,total)})`}.</p><div class="reel-actions"><button type="button" class="secondary reel-close">Fermer</button><button type="button" class="primary reel-open" data-reel-film="${winner.proposal_id}">Voir la fiche et noter</button></div>`;
   result.hidden=false;
   box.querySelector('.reel-open').focus();
 }

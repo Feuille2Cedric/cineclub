@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import secrets
 import sqlite3
 from datetime import datetime, date, time, timedelta
@@ -61,17 +62,26 @@ def initialize():
             db.execute("ALTER TABLE proposals ADD COLUMN store_url TEXT NOT NULL DEFAULT ''")
         if 'odds' not in {r['name'] for r in db.execute('PRAGMA table_info(draws)')}:
             db.execute('ALTER TABLE draws ADD COLUMN odds TEXT')
+        db.executescript('''
+        CREATE TABLE IF NOT EXISTS bonus_draws(
+          week TEXT PRIMARY KEY, proposal_id INTEGER NOT NULL REFERENCES proposals(id),
+          drawn_at TEXT NOT NULL, pool_size INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS themes(week TEXT PRIMARY KEY, theme TEXT NOT NULL);
+        ''')
         db.executemany('INSERT INTO members VALUES (?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name', MEMBERS)
 
 
-MAX_TICKETS = 5
+START_TICKETS = 5
+THEME_IDEAS = ['Horreur', 'Science-fiction', 'Comédie', 'Film d’animation', 'Années 80', 'Thriller',
+               'Western', 'Film noir', 'Comédie musicale', 'Road movie', 'Film de casse', 'Cinéma asiatique',
+               'Film de moins de 90 minutes', 'Premier film d’un réalisateur']
 
 
 def draw_odds(db, week):
-    """Billets de chaque proposition de la session, selon le malus qui s'efface.
+    """Billets de chaque proposition de la session, sans plafond.
 
-    Jamais tiré : 5 billets. Tiré : 1 billet, puis +1 par session tirée ensuite
-    où le membre a proposé sans être choisi, jusqu'à 5.
+    Jamais tiré : 5 billets, +1 par session tirée où le membre a proposé.
+    Déjà tiré : 1 billet, +1 par session tirée depuis où il a proposé sans être choisi.
     """
     past = db.execute('SELECT d.week, p.member_id AS winner FROM draws d JOIN proposals p ON p.id=d.proposal_id '
                       'WHERE d.week<? ORDER BY d.week', (week,)).fetchall()
@@ -82,13 +92,47 @@ def draw_odds(db, week):
     for choice in db.execute('SELECT id, member_id FROM proposals WHERE week=? ORDER BY id', (week,)).fetchall():
         member = choice['member_id']
         wins = [i for i, row in enumerate(past) if row['winner'] == member]
-        if not wins:
-            tickets = MAX_TICKETS
-        else:
-            later = past[wins[-1] + 1:]
-            tickets = min(MAX_TICKETS, 1 + sum(1 for row in later if member in proposers.get(row['week'], ())))
+        base, later = (1, past[wins[-1] + 1:]) if wins else (START_TICKETS, past)
+        tickets = base + sum(1 for row in later if member in proposers.get(row['week'], ()))
         odds.append({'proposal_id': choice['id'], 'member_id': member, 'tickets': tickets})
     return odds
+
+
+def film_key(film):
+    if film['tmdb_id']:
+        return 'tmdb:%s' % film['tmdb_id']
+    if film['apple_id']:
+        return 'apple:%s' % film['apple_id']
+    return 'title:%s|%s' % (re.sub(r'[\W_]+', ' ', film['title'].lower()).strip(), film['year'] or '')
+
+
+def bonus_pool(db, week):
+    """Anciens films proposés, jamais tirés (ni au tirage principal ni en bonus), un par film."""
+    picked = {film_key(r) for r in db.execute(
+        'SELECT p.* FROM proposals p WHERE p.id IN (SELECT proposal_id FROM draws UNION SELECT proposal_id FROM bonus_draws)')}
+    pool = {}
+    for film in db.execute('SELECT * FROM proposals WHERE week<? ORDER BY id', (week,)):
+        key = film_key(film)
+        if key not in picked and key not in pool:
+            pool[key] = film['id']
+    return list(pool.values())
+
+
+def plus_weeks(week, n):
+    return (date.fromisoformat(week) + timedelta(weeks=n)).isoformat()
+
+
+def ensure_themes(db, week):
+    """Planifie une semaine à thème toutes les 3 ou 4 semaines, toujours une d'avance."""
+    rows = db.execute('SELECT week, theme FROM themes ORDER BY week').fetchall()
+    if not rows:
+        db.execute('INSERT INTO themes VALUES (?,?)', (plus_weeks(week, 1), secrets.choice(THEME_IDEAS)))
+        return
+    latest, theme = rows[-1]['week'], rows[-1]['theme']
+    while latest <= week:
+        latest = plus_weeks(latest, secrets.choice((3, 4)))
+        theme = secrets.choice([t for t in THEME_IDEAS if t != theme])
+        db.execute('INSERT INTO themes VALUES (?,?)', (latest, theme))
 
 
 def pick(odds):
@@ -110,11 +154,15 @@ def snapshot():
         db.execute('BEGIN IMMEDIATE')
         moment = now()
         week = monday(moment)
+        ensure_themes(db, week)
         return dict(members=[dict(r) for r in db.execute('SELECT id,name FROM members ORDER BY id')], week=week,
                     draw_admin_id=1, server_time=moment.isoformat(),
                     proposals=[dict(r) for r in db.execute('SELECT * FROM proposals ORDER BY week DESC,id')],
                     draws=[draw_row(r) for r in db.execute('SELECT * FROM draws ORDER BY week DESC')],
                     ratings=[dict(r) for r in db.execute('SELECT * FROM ratings')],
+                    bonus_draws=[dict(r) for r in db.execute('SELECT * FROM bonus_draws ORDER BY week DESC')],
+                    themes=[dict(r) for r in db.execute('SELECT * FROM themes ORDER BY week')],
+                    theme_ideas=THEME_IDEAS, bonus_pool=len(bonus_pool(db, week)),
                     search_available=True)
 
 
@@ -156,6 +204,29 @@ def mutate(path, data, moment=None):
             db.execute('INSERT INTO draws(week, proposal_id, drawn_at, odds) VALUES (?,?,?,?)',
                        (week, chosen, moment.isoformat(), json.dumps(odds)))
             return {'ok': True, 'proposal_id': chosen, 'already_drawn': False, 'odds': odds}
+        elif path == '/api/bonus':
+            if member != 1:
+                raise ValueError('Seul Cédric peut lancer le tirage bonus.')
+            week = monday(moment)
+            if data.get('week') != week:
+                raise ValueError('Cette session est fermée. Actualise la page.')
+            existing = db.execute('SELECT * FROM bonus_draws WHERE week=?', (week,)).fetchone()
+            if existing:
+                return {'ok': True, 'proposal_id': existing['proposal_id'], 'already_drawn': True, 'pool_size': existing['pool_size']}
+            pool = bonus_pool(db, week)
+            if not pool:
+                raise ValueError('Aucun ancien film à tirer : tous ont déjà été choisis.')
+            chosen = secrets.choice(pool)
+            db.execute('INSERT INTO bonus_draws VALUES (?,?,?,?)', (week, chosen, moment.isoformat(), len(pool)))
+            return {'ok': True, 'proposal_id': chosen, 'already_drawn': False, 'pool_size': len(pool), 'pool': pool}
+        elif path == '/api/theme':
+            if member != 1:
+                raise ValueError('Seul Cédric peut changer le thème.')
+            week = text_field(data, 'week', 10, True)
+            theme = text_field(data, 'theme', 60, True)
+            if week < monday(moment) or not db.execute('SELECT 1 FROM themes WHERE week=?', (week,)).fetchone():
+                raise ValueError('Semaine à thème introuvable.')
+            db.execute('UPDATE themes SET theme=? WHERE week=?', (theme, week))
         elif path in ('/api/proposal', '/api/remove'):
             week = monday(moment)
             if data.get('week') != week:
