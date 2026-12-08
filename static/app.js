@@ -183,14 +183,11 @@ const themes=()=>state.themes||[];
 const themeOf=week=>themes().find(t=>t.week===week)?.theme||'';
 const nextTheme=()=>themes().find(t=>t.week>state.week);
 function renderTheme(){
-  const current=themeOf(state.week), next=nextTheme(), box=$('#theme-banner'), hint=$('#theme-hint');
-  if(current){
-    box.className='theme-banner active';
-    box.innerHTML=`<span class="eyebrow"><i></i> SEMAINE À THÈME</span><strong>${esc(current)}</strong><p>Propose un film qui colle au thème.</p>`;
-  }else if(next){
-    box.className='theme-banner upcoming';
-    box.innerHTML=`<span>Prochaine semaine à thème : <b>${esc(next.theme)}</b> · semaine du ${esc(pretty(next.week))}</span>`;
-  }else{box.className='theme-banner';box.innerHTML='';}
+  // Semaine à thème : le thème remplace le titre normal. Rien n'est annoncé à l'avance.
+  const current=themeOf(state.week), hint=$('#theme-hint');
+  $('#week-view').classList.toggle('themed',!!current);
+  $('#week-eyebrow').innerHTML=current?'<i></i> SEMAINE À THÈME · PROPOSE UN FILM QUI COLLE AU THÈME':'<i></i> LA SÉLECTION DU CLUB';
+  $('#week-title').innerHTML=current?esc(current)+'<span>.</span>':'Cette semaine<span>.</span>';
   hint.hidden=!current;hint.innerHTML=current?`Semaine à thème : <b>${esc(current)}</b>`:'';
 }
 function renderAdmin(){
