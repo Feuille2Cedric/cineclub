@@ -9,13 +9,75 @@ const status = id => mine(id)?.score != null ? 'Noté · '+mine(id).score+'/10' 
 const picture = film => trustedImage(film.poster) ? `<img src="${esc(film.poster)}" alt="Affiche de ${esc(film.title)}" loading="lazy">`:`<span class="placeholder">${esc(film.title)}</span>`;
 const pretty = value => new Date(value+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'});
 function toast(message){$('#toast').textContent=message;$('#toast').hidden=false;setTimeout(()=>$('#toast').hidden=true,3500);}
+const revealed=new Set();
+let demoTheme=null;try{demoTheme=sessionStorage.getItem('cineclub.demo');}catch{}
+const reviewLikes=(pid,author)=>(state.review_likes||[]).filter(l=>l.proposal_id===pid&&l.author_id===author);
+const repliesOf=(pid,author)=>(state.replies||[]).filter(r=>r.proposal_id===pid&&r.author_id===author);
+const replyLikes=id=>(state.reply_likes||[]).filter(l=>l.reply_id===id);
+const when=t=>t?new Date(t).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+// Spoilers : un avis est flouté tant que tu n'as pas coché « J'ai vu ce film » (sauf les tiens).
+const blurred=(pid,author)=>author!==member&&!mine(pid)?.seen&&!revealed.has(pid);
+const spoiler=(pid,author,text)=>blurred(pid,author)?`<button type="button" class="spoiler" data-reveal="${pid}" title="Tu n’as pas encore vu ce film"><span>${esc(text)}</span><em>Spoiler ? Afficher</em></button>`:esc(text);
+function likeButton(list,attrs,own){
+  const on=list.some(l=>l.member_id===member);
+  return `<button type="button" class="like${on?' on':''}" ${attrs} data-liked="${on}" aria-pressed="${on}" ${own?'disabled title="Tu ne peux pas liker ton propre message"':''} aria-label="J’aime">${on?'♥':'♡'}<span>${list.length||''}</span></button>`;
+}
+function replyBlock(r){
+  return `<div class="reply"><p class="reply-head"><strong>${esc(name(r.member_id))}</strong> <small>${when(r.created_at)}</small></p><p>${spoiler(r.proposal_id,r.member_id,r.body)}</p><div class="review-actions">${likeButton(replyLikes(r.id),`data-like-reply="${r.id}"`,r.member_id===member)}${r.member_id===member?`<button type="button" class="link" data-reply-delete="${r.id}">Supprimer</button>`:''}</div></div>`;
+}
+function reviewBlock(v){
+  const key=v.proposal_id+':'+v.member_id;
+  const thread=v.review?`<div class="review-actions">${likeButton(reviewLikes(v.proposal_id,v.member_id),`data-like-review="${key}"`,v.member_id===member)}<button type="button" class="link" data-reply-open="${key}">Répondre</button></div><div class="replies">${repliesOf(v.proposal_id,v.member_id).map(replyBlock).join('')}</div><form class="reply-form" data-reply-form="${key}" hidden><textarea maxlength="1000" rows="2" required placeholder="Ta réponse à ${esc(name(v.member_id))}…"></textarea><button class="primary">Envoyer</button></form>`:'';
+  return `<div class="review"><strong>${esc(name(v.member_id))}</strong> · ${v.score!=null?v.score+'/10':'Sans note'}${v.review_at?` <small>${when(v.review_at)}</small>`:''}${v.review?`<p>${spoiler(v.proposal_id,v.member_id,v.review)}</p>`:''}${thread}</div>`;
+}
+function renderReviews(id){
+  const list=state.ratings.filter(v=>v.proposal_id===id&&(v.score!=null||v.review));
+  $('#reviews').innerHTML='<h3>Les avis du club</h3>'+(list.length?list.map(reviewBlock).join(''):'<p class="muted">Pas encore d’avis.</p>');
+}
+function renderFeed(){
+  const items=[...state.ratings.filter(r=>r.review).map(v=>({t:v.review_at,pid:v.proposal_id,v})),...(state.replies||[]).map(r=>({t:r.created_at,pid:r.proposal_id,r}))]
+    .sort((a,b)=>(b.t||'').localeCompare(a.t||'')||b.pid-a.pid).slice(0,60);
+  $('#feed').innerHTML=items.length?items.map(({v,r,pid})=>{
+    const film=state.proposals.find(p=>p.id===pid);if(!film)return '';
+    const head=v?`<strong>${esc(name(v.member_id))}</strong> a donné son avis${v.score!=null?' · '+v.score+'/10':''}`:`<strong>${esc(name(r.member_id))}</strong> a répondu à ${esc(name(r.author_id))}`;
+    const replies=v?repliesOf(pid,v.member_id).length:0;
+    const actions=v?`${likeButton(reviewLikes(pid,v.member_id),`data-like-review="${pid}:${v.member_id}"`,v.member_id===member)}<button type="button" class="link" data-reply-open="${pid}:${v.member_id}">Répondre${replies?' · '+replies+' réponse'+(replies>1?'s':''):''}</button>`
+      :`${likeButton(replyLikes(r.id),`data-like-reply="${r.id}"`,r.member_id===member)}<button type="button" class="link" data-reply-open="${pid}:${r.author_id}">Voir la discussion</button>`;
+    return `<article class="feed-item"><button class="feed-poster" data-film="${pid}" aria-label="Ouvrir ${esc(film.title)}">${picture(film)}</button><div class="feed-body"><p class="feed-meta">${head} sur <b>${esc(film.title)}</b> <small>${when(v?v.review_at:r.created_at)}</small></p><p class="feed-text">${v?spoiler(pid,v.member_id,v.review):spoiler(pid,r.member_id,r.body)}</p><div class="review-actions">${actions}</div></div></article>`;
+  }).join(''):'<p class="empty">Aucun avis pour l’instant. Ouvre un film et donne ton avis !</p>';
+}
+async function socialAction(path,body){
+  try{await api(path,{member_id:member,...body});await refresh();if($('#film-dialog').open&&activeFilm)renderReviews(activeFilm.id);}
+  catch(e){toast(e.message);}
+}
+function sameFilm(a,b){
+  const key=f=>f.tmdb_id?'tmdb:'+f.tmdb_id:f.apple_id?'apple:'+f.apple_id:'';
+  const title=f=>String(f.title||'').toLocaleLowerCase('fr').replace(/[^\p{L}\p{N}]+/gu,' ').trim()+'|'+(f.year||'');
+  return (key(a)&&key(a)===key(b))||title(a)===title(b);
+}
+// Doublons : film déjà tiré (vu par le club) ou déjà proposé cette semaine par quelqu'un d'autre.
+function duplicateOf(film){
+  const drawn=new Set([...state.draws,...bonusDraws()].map(d=>d.proposal_id));
+  if(state.proposals.some(p=>drawn.has(p.id)&&sameFilm(p,film)))return 'Déjà vu par le club';
+  const other=state.proposals.find(p=>p.week===state.week&&p.member_id!==member&&sameFilm(p,film));
+  return other?'Déjà proposé par '+name(other.member_id):'';
+}
+function renderDemo(){
+  const on=demoTheme!==null;
+  $('#demo-banner').hidden=!on;
+  if(on)$('#demo-banner span').innerHTML=`<b>Démo</b> · ${demoTheme?'thème « '+esc(demoTheme)+' »':'semaine sans thème'} · visible seulement sur ton écran`;
+}
+function setDemo(theme){
+  demoTheme=theme;try{theme===null?sessionStorage.removeItem('cineclub.demo'):sessionStorage.setItem('cineclub.demo',theme);}catch{}
+  $('#demo-dialog').close();if(location.hash!=='#week')location.hash='week';render();
+}
 const storeLink = film => trustedStore(film.store_url) ? `<a class="store-link" href="${esc(film.store_url)}" target="_blank" rel="noopener">Voir la fiche</a>` : '';
 function card(film){
   const scores=state.ratings.filter(r=>r.proposal_id===film.id && r.score!=null);
   const average=scores.length?(scores.reduce((n,r)=>n+r.score,0)/scores.length).toLocaleString('fr-FR',{maximumFractionDigits:1})+'/10':'Aucune note';
   const myRating=mine(film.id), isOpen=!state.draws.some(d=>d.week===film.week);
   const scoreButtons=Array.from({length:11},(_,n)=>`<button type="button" data-quick-score="${n}" data-film="${film.id}" class="${myRating?.score===n?'selected':''}" aria-pressed="${myRating?.score===n}">${n}</button>`).join('');
-  return `<article class="card"><div class="card-top"><span class="proposer"><span class="avatar" style="--tint:${memberTint(film.member_id)};background:${memberTint(film.member_id)}">${esc(name(film.member_id)[0])}</span>${esc(name(film.member_id))}</span><span class="card-number">${esc(film.year)}</span></div><button class="cover" data-film="${film.id}" aria-label="Voir et noter ${esc(film.title)}">${picture(film)}</button><div class="card-body"><div class="album-info"><h2>${esc(film.title)}</h2><p class="artist">${film.director?'Un film de '+esc(film.director):'Réalisateur non renseigné'}</p></div><div class="rating"><div class="rating-heading"><span>${myRating?.seen?'Vu':'À voir'}</span><span class="personal-score">${myRating?.score!=null?'Ma note : '+myRating.score+'/10':'À noter'}</span></div><div class="scores" role="group" aria-label="Ma note pour ${esc(film.title)}">${scoreButtons}</div><label class="seen-toggle"><input type="checkbox" data-seen="${film.id}" ${myRating?.seen?'checked':''}> J’ai vu ce film</label></div><div class="reviews">${state.ratings.filter(r=>r.proposal_id===film.id&&r.review).map(r=>`<p class="review-chip"><strong>${esc(name(r.member_id))}${r.score!=null?' · '+r.score+'/10':''}</strong>${esc(r.review)}</p>`).join('')}</div></div><div class="rating-footer"><span class="average-label"><b>${average}</b> · ${scores.length} avis</span>${film.member_id===member&&isOpen?`<button class="delete-album" data-remove="${film.id}" aria-label="Retirer ma proposition">Retirer</button>`:''}</div></article>`;
+  return `<article class="card"><div class="card-top"><span class="proposer"><span class="avatar" style="--tint:${memberTint(film.member_id)};background:${memberTint(film.member_id)}">${esc(name(film.member_id)[0])}</span>${esc(name(film.member_id))}</span><span class="card-number">${esc(film.year)}</span></div><button class="cover" data-film="${film.id}" aria-label="Voir et noter ${esc(film.title)}">${picture(film)}</button><div class="card-body"><div class="album-info"><h2>${esc(film.title)}</h2><p class="artist">${film.director?'Un film de '+esc(film.director):'Réalisateur non renseigné'}</p></div><div class="rating"><div class="rating-heading"><span>${myRating?.seen?'Vu':'À voir'}</span><span class="personal-score">${myRating?.score!=null?'Ma note : '+myRating.score+'/10':'À noter'}</span></div><div class="scores" role="group" aria-label="Ma note pour ${esc(film.title)}">${scoreButtons}</div><label class="seen-toggle"><input type="checkbox" data-seen="${film.id}" ${myRating?.seen?'checked':''}> J’ai vu ce film</label></div><div class="reviews">${state.ratings.filter(r=>r.proposal_id===film.id&&r.review).map(r=>{const likes=reviewLikes(film.id,r.member_id).length,reps=repliesOf(film.id,r.member_id).length;return `<p class="review-chip"><strong>${esc(name(r.member_id))}${r.score!=null?' · '+r.score+'/10':''}</strong>${spoiler(film.id,r.member_id,r.review)}${likes||reps?`<button type="button" class="chip-meta" data-film="${film.id}">${likes?'♥ '+likes:''}${likes&&reps?' · ':''}${reps?reps+' réponse'+(reps>1?'s':''):''}</button>`:''}</p>`;}).join('')}</div></div><div class="rating-footer"><span class="average-label"><b>${average}</b> · ${scores.length} avis</span>${film.member_id===member&&isOpen?`<button class="delete-album" data-remove="${film.id}" aria-label="Retirer ma proposition">Retirer</button>`:''}</div></article>`;
 }
 function feature(draw,kind){
   const film=state.proposals.find(f=>f.id===draw.proposal_id);
@@ -44,12 +106,13 @@ function renderWall(){
 }
 function render(){
   const chosen=state.members.find(m=>m.id===member);
-  $('#welcome').hidden=!!chosen;$('#club').hidden=!chosen;$('#profile').hidden=!chosen;
+  $('#welcome').hidden=!!chosen;$('#club').hidden=!chosen;$('#profile').hidden=!chosen;$('#demo-open').hidden=!chosen;if(!chosen)$('#demo-banner').hidden=true;
   $('#members').innerHTML=state.members.map(m=>`<button data-member="${m.id}"><span class="avatar" style="--tint:${memberTint(m.id)};--member-color:${memberTint(m.id)};background-color:${memberTint(m.id)}">${esc(m.name[0])}</span>${esc(m.name)}</button>`).join('');
   if(!chosen)return;
   $('#profile').textContent=chosen.name+' · changer';
-  const route=['week','draw','history','posters'].includes(location.hash.slice(1))?location.hash.slice(1):'week';
-  for(const view of ['week','draw','history','posters'])$(`#${view}-view`).hidden=route!==view;
+  const route=['week','draw','history','posters','feed'].includes(location.hash.slice(1))?location.hash.slice(1):'week';
+  $('#demo-open').hidden=false;renderDemo();
+  for(const view of ['week','draw','history','posters','feed'])$(`#${view}-view`).hidden=route!==view;
   document.querySelectorAll('nav a').forEach(a=>{a.removeAttribute('aria-current');if(a.hash==='#'+route)a.setAttribute('aria-current','page');});
   const proposals=state.proposals.filter(p=>p.week===state.week);
   const closed=state.draws.some(d=>d.week===state.week);
@@ -83,7 +146,7 @@ function render(){
   }
   const archive=[...uniqueDraws.map(d=>({d,kind:'main'})),...bonusDraws().map(d=>({d,kind:'bonus'}))].sort((a,b)=>b.d.week.localeCompare(a.d.week)||(a.kind==='main'?-1:1));
   $('#history').innerHTML=archive.length?archive.map(({d,kind})=>`<section class="archive">${feature(d,kind)}${kind==='main'?historyOdds(d):`<p class="bonus-note">Tiré à chances égales parmi ${d.pool_size} ancien${d.pool_size>1?'s':''} film${d.pool_size>1?'s':''} jamais choisi${d.pool_size>1?'s':''}.</p>`}</section>`).join(''):'<div class="empty">Les séances apparaîtront ici après le premier tirage.</div>';
-  renderWall();
+  renderWall();renderFeed();
 }
 function fitProposalColumns(){
   const grid=$('#proposals'),count=state?.members.length||1,width=grid.clientWidth||window.innerWidth-88,max=Math.max(1,Math.min(count,Math.floor(width/250)));
@@ -105,7 +168,7 @@ function openFilm(id){
   const r=mine(id),form=$('#rating-form');
   $('#film-details').innerHTML=`<h2>${esc(activeFilm.title)}</h2><p>${esc(activeFilm.year)}${activeFilm.director?' · Réalisé par '+esc(activeFilm.director):''} · Proposé par ${esc(name(activeFilm.member_id))}</p>${activeFilm.overview?`<p>${esc(activeFilm.overview)}</p>`:''}${trustedStore(activeFilm.store_url)?`<p>${storeLink(activeFilm)}</p>`:''}`;
   form.elements.seen.checked=!!r?.seen;form.elements.score.value=r?.score??'';form.elements.review.value=r?.review||'';form.querySelector('.form-error').textContent='';
-  $('#reviews').innerHTML='<h3>Les avis du club</h3>'+state.ratings.filter(v=>v.proposal_id===id&&(v.score!=null||v.review)).map(v=>`<div class="review"><strong>${esc(name(v.member_id))}</strong> · ${v.score!=null?v.score+'/10':'Sans note'}<p>${esc(v.review)}</p></div>`).join('');
+  renderReviews(id);
   if(!$('#film-dialog').open)$('#film-dialog').showModal();
 }
 document.addEventListener('click',async event=>{
@@ -120,6 +183,24 @@ document.addEventListener('click',async event=>{
     catch(e){toast(e.message);}finally{b.disabled=false;}
   }
   if(b.id==='retry')refresh();
+  if(b.dataset.reveal){revealed.add(Number(b.dataset.reveal));render();if($('#film-dialog').open&&activeFilm)renderReviews(activeFilm.id);return;}
+  if(b.dataset.likeReview){const [pid,author]=b.dataset.likeReview.split(':').map(Number);b.disabled=true;await socialAction('/api/like',{proposal_id:pid,author_id:author,liked:b.dataset.liked!=='true'});return;}
+  if(b.dataset.likeReply){b.disabled=true;await socialAction('/api/like',{reply_id:Number(b.dataset.likeReply),liked:b.dataset.liked!=='true'});return;}
+  if(b.dataset.replyDelete){if(confirm('Supprimer ta réponse ?'))await socialAction('/api/reply-delete',{reply_id:Number(b.dataset.replyDelete)});return;}
+  if(b.dataset.replyOpen){
+    const key=b.dataset.replyOpen,inDialog=!!b.closest('#reviews');
+    if(!inDialog)openFilm(Number(key.split(':')[0]));
+    const form=$(`#reviews [data-reply-form="${key}"]`);
+    if(form){form.hidden=inDialog?!form.hidden:false;if(!form.hidden){form.scrollIntoView({block:'nearest'});form.querySelector('textarea').focus();}}
+    return;
+  }
+  if(b.id==='demo-open'||b.id==='demo-change'){
+    const ideas=state.theme_ideas||[];
+    $('#demo-list').innerHTML=[...ideas.map(t=>`<button type="button" data-demo="${esc(t)}" class="${demoTheme===t?'on':''}">${esc(t)}</button>`),`<button type="button" data-demo="" class="${demoTheme===''?'on':''}">Semaine sans thème</button>`].join('');
+    const dialog=$('#demo-dialog');document.body.append(dialog);dialog.showModal();
+  }
+  if(b.dataset.demo!==undefined){setDemo(b.dataset.demo);return;}
+  if(b.id==='demo-quit'){setDemo(null);return;}
   if(b.dataset.remove){
     b.disabled=true;
     try{await api('/api/remove',{member_id:member,week:state.week});await refresh();toast('Proposition retirée.');}
@@ -190,7 +271,7 @@ function themeNote(theme,film){
   return `<span class="fit-note ${c.ok===true?'ok':c.ok===false?'ko':'unknown'}">${c.ok===true?'✓ Colle au thème « '+esc(theme)+' ». ':c.ok===false?'⚠ Ne semble pas coller au thème « '+esc(theme)+' ». ':''}${esc(c.text)}</span>`;
 }
 const themes=()=>state.themes||[];
-const themeOf=week=>themes().find(t=>t.week===week)?.theme||'';
+const themeOf=week=>demoTheme!==null&&week===state.week?demoTheme:themes().find(t=>t.week===week)?.theme||'';
 const nextTheme=()=>themes().find(t=>t.week>state.week);
 function renderTheme(){
   // Semaine à thème : le thème remplace le titre normal. Rien n'est annoncé à l'avance.
@@ -308,7 +389,7 @@ $('#search').addEventListener('input',()=>{
     try{
       const theme=themeOf(state.week),data=await api('/api/search?q='+encodeURIComponent(q)+(window.themeKey?.(theme)==='premier'?'&first=1':''),undefined,searchController.signal);if(version!==searchVersion)return;
       $('#search-status').textContent=data.results.length?'Choisis ton film.':'Aucun film trouvé dans TMDB. Essaie un autre titre ou utilise l’ajout manuel.';
-      $('#results').innerHTML=data.results.map((f,i)=>`<button type="button" class="result" data-result="${i}">${f.poster?`<img src="${esc(f.poster)}" alt="">`:''}<span>${esc(f.title)}<small>${esc(f.year)}</small>${themeBadge(theme,f)}</span></button>`).join('');
+      $('#results').innerHTML=data.results.map((f,i)=>{const dup=duplicateOf(f);return `<button type="button" class="result${dup?' blocked':''}" data-result="${i}" ${dup?'disabled':''}>${f.poster?`<img src="${esc(f.poster)}" alt="">`:''}<span>${esc(f.title)}<small>${esc(f.year)}</small>${dup?`<em class="fit ko">⛔ ${esc(dup)}</em>`:themeBadge(theme,f)}</span></button>`;}).join('');
       $('#results').querySelectorAll('button').forEach(b=>b.onclick=()=>{selectedFilm=data.results[Number(b.dataset.result)];$('#selection').innerHTML=esc(selectedFilm.title+' ('+selectedFilm.year+') sélectionné')+themeNote(theme,selectedFilm);$('#results').innerHTML='';$('#manual').open=false;$('#proposal-form').elements.title.value='';});
     }catch(e){if(e.name!=='AbortError'&&version===searchVersion)$('#search-status').textContent=e.message;}
   },500);
@@ -319,6 +400,7 @@ $('#proposal-form').onsubmit=async event=>{
   try{
     const film=selectedFilm||{title:form.elements.title.value.trim(),year:form.elements.year.value.trim()};
     if(!film.title)throw new Error('Choisis un film dans la recherche ou saisis son titre.');
+    const dup=duplicateOf(film);if(dup)throw new Error(`« ${film.title} » : ${dup.toLocaleLowerCase('fr')}.`);
     const theme=themeOf(state.week),check=window.themeCheck?.(theme,film);
     if(check?.ok===false&&!confirm(`« ${film.title} » ne semble pas coller au thème « ${theme} ».
 ${check.text}
@@ -336,6 +418,13 @@ $('#rating-form').onsubmit=async event=>{
   try{await api('/api/rating',{member_id:member,proposal_id:activeFilm.id,seen:form.elements.seen.checked,score:form.elements.score.value===''?null:Number(form.elements.score.value),review:form.elements.review.value});await refresh();$('#film-dialog').close();toast('Ton avis est enregistré.');}
   catch(e){form.querySelector('.form-error').textContent=e.message;}finally{button.disabled=false;}
 };
+document.addEventListener('submit',async event=>{
+  const form=event.target.closest('[data-reply-form]');if(!form)return;
+  event.preventDefault();const [pid,author]=form.dataset.replyForm.split(':').map(Number),text=form.querySelector('textarea').value.trim(),button=form.querySelector('button');
+  if(!text)return;button.disabled=true;
+  await socialAction('/api/reply',{proposal_id:pid,author_id:author,body:text});button.disabled=false;
+});
+$('#demo-custom').onsubmit=event=>{event.preventDefault();const t=event.target.querySelector('input').value.trim().slice(0,60);if(t)setDemo(t);};
 $('#filter').onchange=renderWall;$('#wall-search').oninput=renderWall;
 window.addEventListener('hashchange',()=>{if(state)render();});
 window.addEventListener('resize',()=>{if(state)fitProposalColumns();});

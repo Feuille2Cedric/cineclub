@@ -185,6 +185,58 @@ class CineTest(unittest.TestCase):
                 row=db.execute('select * from proposals').fetchone()
                 self.assertEqual(row['tmdb_id'],12)
 
+    def club(self):
+        with server.connect() as db:
+            db.executemany('INSERT OR IGNORE INTO members VALUES (?,?)', [(2,'Alice'),(3,'Bob')])
+        return patch.object(server, 'MEMBERS', [(1,'Cédric'),(2,'Alice'),(3,'Bob')])
+
+    def test_same_film_blocked_this_week(self):
+        t = self.close - timedelta(seconds=1)
+        with self.club():
+            server.mutate('/api/proposal', dict(member_id=2, week=self.week, title='Alien', year='1979', tmdb_id=348), t)
+            with self.assertRaisesRegex(ValueError, 'déjà proposé cette semaine par Alice'):
+                server.mutate('/api/proposal', dict(member_id=3, week=self.week, title='Alien', year='1979', tmdb_id=348), t)
+            # Même film saisi à la main (titre + année) : bloqué aussi.
+            with self.assertRaisesRegex(ValueError, 'déjà proposé'):
+                server.mutate('/api/proposal', dict(member_id=3, week=self.week, title='ALIEN !', year='1979'), t)
+            server.mutate('/api/proposal', dict(member_id=3, week=self.week, title='Aliens', year='1986', tmdb_id=679), t)
+
+    def test_drawn_film_blocked_but_undrawn_can_come_back(self):
+        self.seed([('2026-09-28', [2, 3], 2)])
+        t = self.close - timedelta(seconds=1)
+        with self.club():
+            with self.assertRaisesRegex(ValueError, 'déjà été tiré'):
+                server.mutate('/api/proposal', dict(member_id=3, week=self.week, title='Film 2 2026-09-28'), t)
+            server.mutate('/api/proposal', dict(member_id=3, week=self.week, title='Film 3 2026-09-28'), t)
+
+    def test_likes_and_replies(self):
+        self.propose()
+        t = self.close
+        with self.club():
+            with self.assertRaisesRegex(ValueError, 'Avis introuvable'):
+                server.mutate('/api/reply', dict(member_id=2, proposal_id=1, author_id=1, body='Hein ?'), t)
+            server.mutate('/api/rating', dict(member_id=1, proposal_id=1, seen=True, score=9, review='Superbe'), t)
+            with self.assertRaises(ValueError):
+                server.mutate('/api/like', dict(member_id=1, proposal_id=1, author_id=1, liked=True), t)
+            for _ in range(2):
+                server.mutate('/api/like', dict(member_id=2, proposal_id=1, author_id=1, liked=True), t)
+            reply = server.mutate('/api/reply', dict(member_id=2, proposal_id=1, author_id=1, body='Pas d’accord'), t)['reply_id']
+            server.mutate('/api/like', dict(member_id=3, reply_id=reply, liked=True), t)
+            with self.assertRaises(ValueError):
+                server.mutate('/api/reply', dict(member_id=2, proposal_id=1, author_id=1, body='   '), t)
+            with self.assertRaisesRegex(ValueError, 'propres réponses'):
+                server.mutate('/api/reply-delete', dict(member_id=3, reply_id=reply), t)
+            with patch.object(server, 'now', return_value=t):
+                state = server.snapshot()
+            self.assertEqual(len(state['review_likes']), 1)
+            self.assertEqual(state['replies'][0]['body'], 'Pas d’accord')
+            self.assertEqual(len(state['reply_likes']), 1)
+            self.assertTrue(state['ratings'][0]['review_at'])
+            server.mutate('/api/like', dict(member_id=2, proposal_id=1, author_id=1, liked=False), t)
+            server.mutate('/api/reply-delete', dict(member_id=2, reply_id=reply), t)
+            with server.connect() as db:
+                self.assertEqual([db.execute(f'SELECT count(*) FROM {x}').fetchone()[0] for x in ('review_likes', 'replies', 'reply_likes')], [0, 0, 0])
+
     def test_external_urls_are_validated(self):
         self.assertFalse(server.trusted_image('https://mzstatic.com.evil.test/a'))
         self.assertFalse(server.trusted_store('javascript:alert(1)'))

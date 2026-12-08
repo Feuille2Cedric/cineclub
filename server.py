@@ -67,7 +67,20 @@ def initialize():
           week TEXT PRIMARY KEY, proposal_id INTEGER NOT NULL REFERENCES proposals(id),
           drawn_at TEXT NOT NULL, pool_size INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS themes(week TEXT PRIMARY KEY, theme TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS review_likes(
+          proposal_id INTEGER NOT NULL, author_id INTEGER NOT NULL, member_id INTEGER NOT NULL REFERENCES members(id),
+          PRIMARY KEY(proposal_id, author_id, member_id),
+          FOREIGN KEY(proposal_id, author_id) REFERENCES ratings(proposal_id, member_id) ON DELETE CASCADE);
+        CREATE TABLE IF NOT EXISTS replies(
+          id INTEGER PRIMARY KEY, proposal_id INTEGER NOT NULL, author_id INTEGER NOT NULL,
+          member_id INTEGER NOT NULL REFERENCES members(id), body TEXT NOT NULL, created_at TEXT NOT NULL,
+          FOREIGN KEY(proposal_id, author_id) REFERENCES ratings(proposal_id, member_id) ON DELETE CASCADE);
+        CREATE TABLE IF NOT EXISTS reply_likes(
+          reply_id INTEGER NOT NULL REFERENCES replies(id) ON DELETE CASCADE,
+          member_id INTEGER NOT NULL REFERENCES members(id), PRIMARY KEY(reply_id, member_id));
         ''')
+        if 'review_at' not in {r['name'] for r in db.execute('PRAGMA table_info(ratings)')}:
+            db.execute('ALTER TABLE ratings ADD COLUMN review_at TEXT')
         db.executemany('INSERT INTO members VALUES (?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name', MEMBERS)
 
 
@@ -103,7 +116,29 @@ def film_key(film):
         return 'tmdb:%s' % film['tmdb_id']
     if film['apple_id']:
         return 'apple:%s' % film['apple_id']
+    return title_key(film)
+
+
+def title_key(film):
     return 'title:%s|%s' % (re.sub(r'[\W_]+', ' ', film['title'].lower()).strip(), film['year'] or '')
+
+
+def same_film(a, b):
+    return film_key(a) == film_key(b) or title_key(a) == title_key(b)
+
+
+def duplicate_error(db, film, member, week):
+    """Refuse un film déjà tiré (donc vu par le club) ou déjà proposé cette semaine par quelqu'un d'autre."""
+    for row in db.execute('SELECT p.*, d.week AS drawn_week FROM proposals p JOIN '
+                          '(SELECT proposal_id, week FROM draws UNION ALL SELECT proposal_id, week FROM bonus_draws) d '
+                          'ON d.proposal_id=p.id ORDER BY d.week'):
+        if same_film(row, film):
+            return '« %s » a déjà été tiré au sort (semaine du %s) : le club l’a déjà vu.' % (film['title'], row['drawn_week'])
+    for row in db.execute('SELECT p.*, m.name FROM proposals p JOIN members m ON m.id=p.member_id '
+                          'WHERE p.week=? AND p.member_id<>?', (week, member)):
+        if same_film(row, film):
+            return '« %s » est déjà proposé cette semaine par %s.' % (film['title'], row['name'])
+    return None
 
 
 def bonus_pool(db, week):
@@ -162,6 +197,9 @@ def snapshot():
                     ratings=[dict(r) for r in db.execute('SELECT * FROM ratings')],
                     bonus_draws=[dict(r) for r in db.execute('SELECT * FROM bonus_draws ORDER BY week DESC')],
                     themes=[dict(r) for r in db.execute('SELECT * FROM themes ORDER BY week')],
+                    review_likes=[dict(r) for r in db.execute('SELECT * FROM review_likes')],
+                    replies=[dict(r) for r in db.execute('SELECT * FROM replies ORDER BY id')],
+                    reply_likes=[dict(r) for r in db.execute('SELECT * FROM reply_likes')],
                     theme_ideas=THEME_IDEAS, bonus_pool=len(bonus_pool(db, week)),
                     search_available=True)
 
@@ -253,6 +291,9 @@ def mutate(path, data, moment=None):
                 store_url = text_field(data, 'store_url', 2000)
                 if store_url and not trusted_store(store_url):
                     raise ValueError('Lien Apple invalide.')
+                problem = duplicate_error(db, dict(title=title, year=year, tmdb_id=tmdb_id, apple_id=apple_id), member, week)
+                if problem:
+                    raise ValueError(problem)
                 db.execute('INSERT INTO proposals(member_id,week,title,year,poster,overview,tmdb_id,apple_id,store_url) VALUES (?,?,?,?,?,?,?,?,?)',
                            (member,week,title,year,poster,overview,tmdb_id,apple_id,store_url))
         elif path == '/api/rating':
@@ -266,11 +307,58 @@ def mutate(path, data, moment=None):
             if type(seen) is not bool or (score is not None and not seen):
                 raise ValueError('Un film noté doit être marqué vu.')
             review = text_field(data, 'review', 3000)
-            db.execute('INSERT INTO ratings VALUES (?,?,?,?,?) ON CONFLICT(proposal_id,member_id) DO UPDATE SET seen=excluded.seen,score=excluded.score,review=excluded.review',
-                       (proposal,member,int(seen),score,review))
+            db.execute('INSERT INTO ratings(proposal_id,member_id,seen,score,review,review_at) VALUES (?,?,?,?,?,?) '
+                       'ON CONFLICT(proposal_id,member_id) DO UPDATE SET seen=excluded.seen,score=excluded.score,review=excluded.review,'
+                       "review_at=CASE WHEN excluded.review='' THEN NULL WHEN excluded.review<>ratings.review THEN excluded.review_at ELSE ratings.review_at END",
+                       (proposal,member,int(seen),score,review,moment.isoformat() if review else None))
+        elif path == '/api/like':
+            liked = data.get('liked')
+            if type(liked) is not bool:
+                raise ValueError('Like invalide.')
+            if 'reply_id' in data:
+                reply = data.get('reply_id')
+                row = db.execute('SELECT member_id FROM replies WHERE id=?', (reply,)).fetchone() if type(reply) is int else None
+                if not row:
+                    raise ValueError('Réponse introuvable.')
+                if row['member_id'] == member:
+                    raise ValueError('Tu ne peux pas liker ta propre réponse.')
+                if liked:
+                    db.execute('INSERT OR IGNORE INTO reply_likes VALUES (?,?)', (reply, member))
+                else:
+                    db.execute('DELETE FROM reply_likes WHERE reply_id=? AND member_id=?', (reply, member))
+            else:
+                proposal, author = review_target(db, data)
+                if author == member:
+                    raise ValueError('Tu ne peux pas liker ton propre avis.')
+                if liked:
+                    db.execute('INSERT OR IGNORE INTO review_likes VALUES (?,?,?)', (proposal, author, member))
+                else:
+                    db.execute('DELETE FROM review_likes WHERE proposal_id=? AND author_id=? AND member_id=?', (proposal, author, member))
+        elif path == '/api/reply':
+            proposal, author = review_target(db, data)
+            body = text_field(data, 'body', 1000, True)
+            cursor = db.execute('INSERT INTO replies(proposal_id,author_id,member_id,body,created_at) VALUES (?,?,?,?,?)',
+                                (proposal, author, member, body, moment.isoformat()))
+            return {'ok': True, 'reply_id': cursor.lastrowid}
+        elif path == '/api/reply-delete':
+            reply = data.get('reply_id')
+            row = db.execute('SELECT member_id FROM replies WHERE id=?', (reply,)).fetchone() if type(reply) is int else None
+            if not row:
+                raise ValueError('Réponse introuvable.')
+            if row['member_id'] != member:
+                raise ValueError('Tu ne peux supprimer que tes propres réponses.')
+            db.execute('DELETE FROM replies WHERE id=?', (reply,))
         else:
             raise ValueError('Action inconnue.')
     return {'ok': True}
+
+
+def review_target(db, data):
+    proposal, author = data.get('proposal_id'), data.get('author_id')
+    if type(proposal) is not int or type(author) is not int or not db.execute(
+            "SELECT 1 FROM ratings WHERE proposal_id=? AND member_id=? AND review<>''", (proposal, author)).fetchone():
+        raise ValueError('Avis introuvable.')
+    return proposal, author
 
 
 def trusted_image(value):

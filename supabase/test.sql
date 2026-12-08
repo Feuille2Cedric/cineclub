@@ -97,4 +97,47 @@ do $$ begin
  if jsonb_array_length(public.cine_state()->'bonus_draws')<>1 then raise exception 'Bonus missing from state'; end if;
  if (public.cine_state()->>'bonus_pool')::int<>0 then raise exception 'Bonus film still in pool'; end if;
 end $$;
+-- Doublons, likes et réponses (on rouvre la semaine en cours pour proposer).
+delete from public.cine_draws where week=public.cine_week();
+set local role anon;
+do $$ declare w text := public.cine_state()->>'week'; pid bigint; rid bigint; st jsonb; begin
+ begin
+   perform public.cine_mutate('/api/proposal',jsonb_build_object('member_id',2,'week',w,'title','Test film','apple_id',123));
+   raise exception 'Same film same week accepted';
+ exception when raise_exception then
+   if SQLERRM not like '%déjà proposé cette semaine par Cédric%' then raise; end if;
+ end;
+ begin
+   perform public.cine_mutate('/api/proposal',jsonb_build_object('member_id',2,'week',w,'title','OLD film!','year','1999'));
+   raise exception 'Drawn film accepted';
+ exception when raise_exception then
+   if SQLERRM not like '%déjà été tiré%' then raise; end if;
+ end;
+ perform public.cine_mutate('/api/proposal',jsonb_build_object('member_id',2,'week',w,'title','Nouveau film'));
+ pid := (select (p->>'id')::bigint from jsonb_array_elements(public.cine_state()->'proposals') p where p->>'title'='Test film');
+ begin
+   perform public.cine_mutate('/api/like',jsonb_build_object('member_id',1,'proposal_id',pid,'author_id',1,'liked',true));
+   raise exception 'Self like accepted';
+ exception when raise_exception then
+   if SQLERRM not like '%propre avis%' then raise; end if;
+ end;
+ perform public.cine_mutate('/api/like',jsonb_build_object('member_id',2,'proposal_id',pid,'author_id',1,'liked',true));
+ perform public.cine_mutate('/api/like',jsonb_build_object('member_id',2,'proposal_id',pid,'author_id',1,'liked',true));
+ rid := (public.cine_mutate('/api/reply',jsonb_build_object('member_id',2,'proposal_id',pid,'author_id',1,'body','  Pas d’accord '))->>'reply_id')::bigint;
+ perform public.cine_mutate('/api/like',jsonb_build_object('member_id',1,'reply_id',rid,'liked',true));
+ begin
+   perform public.cine_mutate('/api/reply-delete',jsonb_build_object('member_id',1,'reply_id',rid));
+   raise exception 'Foreign reply deleted';
+ exception when raise_exception then
+   if SQLERRM not like '%propres réponses%' then raise; end if;
+ end;
+ st := public.cine_state();
+ if jsonb_array_length(st->'review_likes')<>1 then raise exception 'Review like count wrong'; end if;
+ if st->'replies'->0->>'body'<>'Pas d’accord' then raise exception 'Reply not stored'; end if;
+ if jsonb_array_length(st->'reply_likes')<>1 then raise exception 'Reply like missing'; end if;
+ if not exists(select 1 from jsonb_array_elements(st->'ratings') r where r->>'review_at' is not null) then raise exception 'review_at missing'; end if;
+ perform public.cine_mutate('/api/reply-delete',jsonb_build_object('member_id',2,'reply_id',rid));
+ if jsonb_array_length(public.cine_state()->'reply_likes')<>0 then raise exception 'Reply like not cascaded'; end if;
+end $$;
+reset role;
 rollback;

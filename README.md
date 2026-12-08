@@ -15,6 +15,10 @@ Dépôt : https://github.com/Feuille2Cedric/cineclub
 - Semaines à thème : une semaine à thème revient automatiquement toutes les 3 ou 4 semaines, avec un thème pioché dans une liste (horreur, science-fiction, animation…). Elle n’est pas annoncée à l’avance : la semaine venue, le thème remplace le titre « Cette semaine ». Cédric peut voir et changer le prochain thème depuis la page Tirage.
 - Une session par semaine, du lundi au dimanche (Europe/Paris). Un tirage clôt ses propositions ; la nouvelle session ouvre le lundi. Les anciennes sessions non tirées restent accessibles à Cédric dans le sélecteur. Aucun report automatique des propositions.
 - Notes de 0 à 10, avis, état vu indépendant de la note, moyennes et mur d’affiches filtrable.
+- Pas de doublon : un film déjà tiré (principal ou bonus) ne peut plus être proposé, et un film déjà proposé cette semaine par quelqu’un d’autre non plus. Un film proposé mais jamais tiré peut revenir.
+- Vérification du thème : pendant une semaine à thème, la recherche indique si un film colle au thème (genres, année, durée, pays, mots-clés TMDB). Ce n’est qu’un avertissement.
+- Avis : likes (❤️) et réponses sur les avis, likes sur les réponses, page « Avis » avec les derniers avis et réponses du club. Les avis sur un film que tu n’as pas coché « vu » sont floutés (clic pour les lire).
+- Mode démo (bouton « Démo » en haut) : affiche « Cette semaine » avec n’importe quel thème, sur cet écran seulement, pour montrer l’app.
 - Toutes les propositions peuvent être notées, y compris celles qui ne sont pas tirées au sort.
 - Sans proposition, aucun tirage ; la dernière séance reste visible avec sa date.
 

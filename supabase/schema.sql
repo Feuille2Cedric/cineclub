@@ -51,6 +51,31 @@ alter table public.cine_proposals enable row level security;
 alter table public.cine_draws enable row level security;
 alter table public.cine_ratings enable row level security;
 revoke all on public.cine_members, public.cine_proposals, public.cine_draws, public.cine_ratings from anon, authenticated;
+-- Avis : date de l'avis, likes et réponses (un seul niveau).
+alter table public.cine_ratings add column if not exists review_at timestamptz;
+create table if not exists public.cine_review_likes (
+ proposal_id bigint not null, author_id bigint not null,
+ member_id bigint not null references public.cine_members(id),
+ primary key(proposal_id,author_id,member_id), check(member_id<>author_id),
+ foreign key(proposal_id,author_id) references public.cine_ratings(proposal_id,member_id) on delete cascade
+);
+create table if not exists public.cine_replies (
+ id bigint generated always as identity primary key,
+ proposal_id bigint not null, author_id bigint not null,
+ member_id bigint not null references public.cine_members(id),
+ body text not null check(length(btrim(body)) between 1 and 1000),
+ created_at timestamptz not null default now(),
+ foreign key(proposal_id,author_id) references public.cine_ratings(proposal_id,member_id) on delete cascade
+);
+create table if not exists public.cine_reply_likes (
+ reply_id bigint not null references public.cine_replies(id) on delete cascade,
+ member_id bigint not null references public.cine_members(id),
+ primary key(reply_id,member_id)
+);
+alter table public.cine_review_likes enable row level security;
+alter table public.cine_replies enable row level security;
+alter table public.cine_reply_likes enable row level security;
+revoke all on public.cine_review_likes, public.cine_replies, public.cine_reply_likes from anon, authenticated;
 
 create or replace function public.cine_deadline(w date) returns timestamptz
 language sql immutable set search_path='' as $$
@@ -86,11 +111,18 @@ language sql immutable set search_path='' as $$
 $$;
 
 -- Clé d'un film : identifiant TMDB, Apple, sinon titre normalisé + année.
+create or replace function public.cine_title_key(title text, year text) returns text
+language sql immutable set search_path='' as $$
+ select 'title:'||btrim(regexp_replace(lower(title),'[^[:alnum:]]+',' ','g'))||'|'||coalesce(year,'');
+$$;
+create or replace function public.cine_key(tmdb bigint, apple bigint, title text, year text) returns text
+language sql immutable set search_path='' as $$
+ select case when tmdb is not null then 'tmdb:'||tmdb when apple is not null then 'apple:'||apple
+             else public.cine_title_key(title,year) end;
+$$;
 create or replace function public.cine_film_key(p public.cine_proposals) returns text
 language sql immutable set search_path='' as $$
- select case when p.tmdb_id is not null then 'tmdb:'||p.tmdb_id
-             when p.apple_id is not null then 'apple:'||p.apple_id
-             else 'title:'||btrim(regexp_replace(lower(p.title),'[^[:alnum:]]+',' ','g'))||'|'||p.year end;
+ select public.cine_key(p.tmdb_id,p.apple_id,p.title,p.year);
 $$;
 
 -- Anciens films proposés jamais tirés (ni au tirage principal ni en bonus), un par film.
@@ -137,13 +169,17 @@ begin
    'bonus_draws',(select coalesce(jsonb_agg(to_jsonb(b) order by week desc),'[]'::jsonb) from public.cine_bonus_draws b),
    'themes',(select coalesce(jsonb_agg(to_jsonb(t) order by week),'[]'::jsonb) from public.cine_themes t),
    'theme_ideas',to_jsonb(public.cine_theme_ideas()),
-   'bonus_pool',(select count(*) from public.cine_bonus_pool(public.cine_week())));
+   'bonus_pool',(select count(*) from public.cine_bonus_pool(public.cine_week())),
+   'review_likes',(select coalesce(jsonb_agg(to_jsonb(l)),'[]'::jsonb) from public.cine_review_likes l),
+   'replies',(select coalesce(jsonb_agg(to_jsonb(r) order by id),'[]'::jsonb) from public.cine_replies r),
+   'reply_likes',(select coalesce(jsonb_agg(to_jsonb(l)),'[]'::jsonb) from public.cine_reply_likes l));
 end;
 $$;
 
 create or replace function public.cine_mutate(action text, data jsonb) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare m bigint; w date; s integer; watched boolean; chosen bigint; draw_odds jsonb; total bigint; target bigint;
+ k_film text; k_title text; dup record; a bigint;
 begin
  perform pg_advisory_xact_lock(73350335);
  if action='/api/member' then
@@ -216,6 +252,16 @@ begin
    if action='/api/remove' then
      delete from public.cine_proposals where member_id=m and week=w;
    else
+     -- Pas de doublon : film déjà tiré (déjà vu par le club) ou déjà proposé cette semaine par un autre.
+     k_film := public.cine_key((data->>'tmdb_id')::bigint,(data->>'apple_id')::bigint,btrim(data->>'title'),coalesce(data->>'year',''));
+     k_title := public.cine_title_key(btrim(data->>'title'),coalesce(data->>'year',''));
+     select d.week into dup from public.cine_proposals p
+       join (select proposal_id,week from public.cine_draws union all select proposal_id,week from public.cine_bonus_draws) d on d.proposal_id=p.id
+       where public.cine_film_key(p)=k_film or public.cine_title_key(p.title,p.year)=k_title order by d.week limit 1;
+     if found then raise exception '« % » a déjà été tiré au sort (semaine du %) : le club l’a déjà vu.',btrim(data->>'title'),dup.week; end if;
+     select mb.name into dup from public.cine_proposals p join public.cine_members mb on mb.id=p.member_id
+       where p.week=w and p.member_id<>m and (public.cine_film_key(p)=k_film or public.cine_title_key(p.title,p.year)=k_title) limit 1;
+     if found then raise exception '« % » est déjà proposé cette semaine par %.',btrim(data->>'title'),dup.name; end if;
      insert into public.cine_proposals(member_id,week,title,year,poster,overview,director,tmdb_id,apple_id,store_url)
      values(m,w,btrim(data->>'title'),coalesce(data->>'year',''),coalesce(data->>'poster',''),coalesce(data->>'overview',''),coalesce(data->>'director',''),(data->>'tmdb_id')::bigint,(data->>'apple_id')::bigint,coalesce(data->>'store_url',''));
    end if;
@@ -224,9 +270,41 @@ begin
    watched := (data->>'seen')::boolean;
    if data->>'score' is not null and (jsonb_typeof(data->'score')<>'number' or (data->>'score') !~ '^[0-9]+$') then raise exception 'Note invalide.'; end if;
    s := (data->>'score')::integer;
-   insert into public.cine_ratings(proposal_id,member_id,seen,score,review)
-   values((data->>'proposal_id')::bigint,m,watched,s,coalesce(data->>'review',''))
-   on conflict(proposal_id,member_id) do update set seen=excluded.seen,score=excluded.score,review=excluded.review;
+   insert into public.cine_ratings as r(proposal_id,member_id,seen,score,review,review_at)
+   values((data->>'proposal_id')::bigint,m,watched,s,coalesce(data->>'review',''),case when coalesce(data->>'review','')<>'' then clock_timestamp() end)
+   on conflict(proposal_id,member_id) do update set seen=excluded.seen,score=excluded.score,review=excluded.review,
+     review_at=case when excluded.review='' then null when excluded.review is distinct from r.review then excluded.review_at else r.review_at end;
+ elsif action in ('/api/like','/api/reply') then
+   if action='/api/like' and jsonb_typeof(data->'liked') is distinct from 'boolean' then raise exception 'Like invalide.'; end if;
+   if action='/api/like' and data ? 'reply_id' then
+     select r.member_id into a from public.cine_replies r where jsonb_typeof(data->'reply_id')='number' and r.id=(data->>'reply_id')::bigint;
+     if not found then raise exception 'Réponse introuvable.'; end if;
+     if a=m then raise exception 'Tu ne peux pas liker ta propre réponse.'; end if;
+     if (data->>'liked')::boolean then
+       insert into public.cine_reply_likes values((data->>'reply_id')::bigint,m) on conflict do nothing;
+     else delete from public.cine_reply_likes where reply_id=(data->>'reply_id')::bigint and member_id=m; end if;
+   else
+     if jsonb_typeof(data->'proposal_id') is distinct from 'number' or jsonb_typeof(data->'author_id') is distinct from 'number'
+        or not exists(select 1 from public.cine_ratings where proposal_id=(data->>'proposal_id')::bigint and member_id=(data->>'author_id')::bigint and review<>'') then
+       raise exception 'Avis introuvable.';
+     end if;
+     a := (data->>'author_id')::bigint;
+     if action='/api/reply' then
+       if jsonb_typeof(data->'body') is distinct from 'string' or length(btrim(data->>'body')) not between 1 and 1000 then raise exception 'Réponse invalide.'; end if;
+       insert into public.cine_replies(proposal_id,author_id,member_id,body,created_at)
+       values((data->>'proposal_id')::bigint,a,m,btrim(data->>'body'),clock_timestamp()) returning id into chosen;
+       return jsonb_build_object('ok',true,'reply_id',chosen);
+     end if;
+     if a=m then raise exception 'Tu ne peux pas liker ton propre avis.'; end if;
+     if (data->>'liked')::boolean then
+       insert into public.cine_review_likes values((data->>'proposal_id')::bigint,a,m) on conflict do nothing;
+     else delete from public.cine_review_likes where proposal_id=(data->>'proposal_id')::bigint and author_id=a and member_id=m; end if;
+   end if;
+ elsif action='/api/reply-delete' then
+   select r.member_id into a from public.cine_replies r where jsonb_typeof(data->'reply_id')='number' and r.id=(data->>'reply_id')::bigint;
+   if not found then raise exception 'Réponse introuvable.'; end if;
+   if a<>m then raise exception 'Tu ne peux supprimer que tes propres réponses.'; end if;
+   delete from public.cine_replies where id=(data->>'reply_id')::bigint;
  else raise exception 'Action inconnue.';
  end if;
  return jsonb_build_object('ok',true);
@@ -235,6 +313,7 @@ exception when unique_violation then
 end;
 $$;
 revoke all on function public.cine_deadline(date),public.cine_week(),public.cine_draw_due(),public.cine_state(),public.cine_mutate(text,jsonb) from public,anon,authenticated;
+revoke all on function public.cine_title_key(text,text),public.cine_key(bigint,bigint,text,text) from public,anon,authenticated;
 revoke all on function public.cine_theme_ideas(),public.cine_film_key(public.cine_proposals),public.cine_bonus_pool(date),public.cine_ensure_themes(date) from public,anon,authenticated;
 grant execute on function public.cine_state(),public.cine_mutate(text,jsonb) to anon,authenticated;
 commit;
