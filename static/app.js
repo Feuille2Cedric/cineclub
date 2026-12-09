@@ -85,29 +85,41 @@ function feature(draw,kind){
   const scores=state.ratings.filter(r=>r.proposal_id===film.id&&r.score!=null), average=scores.length?(scores.reduce((n,r)=>n+r.score,0)/scores.length).toLocaleString('fr-FR',{maximumFractionDigits:1}):null;
   return `<article class="feature${kind==='bonus'?' feature-bonus':''}"><div class="feature-poster">${picture(film)}</div><div class="feature-copy"><span class="eyebrow"><i></i> ${kind==='bonus'?'FILM BONUS':'LE CHOIX DE LA SEMAINE'} · ${esc(pretty(draw.week))}${themeOf(draw.week)&&kind!=='bonus'?' · THÈME : '+esc(themeOf(draw.week).toLocaleUpperCase('fr')):''}</span><h2>${esc(film.title)}</h2><p class="feature-director">${film.director?'Un film de '+esc(film.director):'Réalisateur non renseigné'}</p><p class="feature-meta">${esc(film.year)} · Proposé par ${esc(name(film.member_id))}</p>${film.overview?`<p class="feature-overview">${esc(film.overview)}</p>`:''}<div class="feature-rating"><strong>${average===null?'—':average+'/10'}</strong><span>${scores.length} note${scores.length===1?'':'s'} du club</span><span class="seen-count">${state.ratings.filter(r=>r.proposal_id===film.id&&r.seen).length} membre(s) l’ont vu</span></div><button class="primary" data-film="${film.id}">Voir la fiche et noter</button></div></article>`;
 }
-// Films masqués du mur Affiches (ils restent dans « Cette semaine » et l'Historique). Identifiants TMDB.
-const HIDDEN_FROM_WALL=new Set([652837]); // Josée, le tigre et les poissons
+let wallMember=0;
 function renderWall(){
-  const bonusFilms=bonusDraws().map(d=>state.proposals.find(p=>p.id===d.proposal_id)).filter(Boolean);
-  const filter=$('#filter').value, query=$('#wall-search').value.trim().toLocaleLowerCase('fr');
-  const filtered=state.proposals.filter(f=>{
-  if(f.tmdb_id&&HIDDEN_FROM_WALL.has(f.tmdb_id))return false;
-  if(bonusFilms.some(b=>sameFilm(b,f)))return false; // un film tiré au bonus disparaît des Affiches
-  const r=mine(f.id);return f.title.toLocaleLowerCase('fr').includes(query)&&(filter==='all'||filter==='unseen'&&!r?.seen||filter==='seen'&&r?.seen&&r.score==null||filter==='rated'&&r?.score!=null||filter==='selected'&&(state.draws.some(d=>d.proposal_id===f.id)||bonusDraws().some(d=>d.proposal_id===f.id)));
-  });
-  const unique=new Map();
-  for(const film of filtered){
-    const normalized=film.title.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('fr').replace(/[^a-z0-9]+/g,' ').trim();
-    // Les anciennes propositions peuvent ne pas avoir de tmdb_id ou avoir une année différente.
-    // Dans Affiches, le titre normalisé suffit à regrouper le même film.
+  const filter=$('#filter').value, sort=$('#wall-sort').value, query=$('#wall-search').value.trim().toLocaleLowerCase('fr');
+  // Un film déjà tiré (tirage principal ou bonus) quitte les Affiches : il reste dans l'Historique.
+  const drawnFilms=[...state.draws,...bonusDraws()].map(d=>state.proposals.find(p=>p.id===d.proposal_id)).filter(Boolean);
+  const visible=state.proposals.filter(f=>!drawnFilms.some(d=>sameFilm(d,f)));
+  const keyOf=film=>{
+    const normalized=film.title.normalize('NFD').replace(/[̀-ͯ]/g,'').toLocaleLowerCase('fr').replace(/[^a-z0-9]+/g,' ').trim();
+    // Les anciennes propositions peuvent ne pas avoir de tmdb_id : le titre normalisé suffit à regrouper le même film.
     const posterKey=film.poster?film.poster.replace(/\?.*$/,'').toLocaleLowerCase('fr'):'';
-    const key=film.tmdb_id?`tmdb:${film.tmdb_id}`:`title:${normalized||posterKey}`;
-    const current=unique.get(key);
-    if(!current||film.id>current.id)unique.set(key,film);
-  }
-  const films=[...unique.values()];
+    return film.tmdb_id?`tmdb:${film.tmdb_id}`:`title:${normalized||posterKey}`;
+  };
+  const allIds=new Map();for(const f of visible){const k=keyOf(f);allIds.set(k,[...(allIds.get(k)||[]),f.id]);}
+  const matches=f=>{const r=mine(f.id);return f.title.toLocaleLowerCase('fr').includes(query)&&(filter==='all'||filter==='unseen'&&!r?.seen||filter==='seen'&&r?.seen&&r.score==null||filter==='rated'&&r?.score!=null);};
+  const dedupe=list=>{const unique=new Map();for(const film of list){const k=keyOf(film),cur=unique.get(k);if(!cur||film.id>cur.id)unique.set(k,film);}return [...unique.values()];};
+  // Boutons « Proposé par » : nombre de films de chacun avec les filtres actuels.
+  const base=visible.filter(matches);
+  const counts=new Map();for(const f of dedupe(base))counts.set(f.member_id,(counts.get(f.member_id)||0)+1);
+  const people=state.members.filter(m=>counts.get(m.id));
+  if(wallMember&&!counts.get(wallMember))wallMember=0;
+  $('#wall-members').innerHTML=`<button type="button" data-wall-member="0" class="${wallMember?'':'on'}">Tout le monde <b>${dedupe(base).length}</b></button>`+people.map(m=>`<button type="button" data-wall-member="${m.id}" class="${wallMember===m.id?'on':''}"><span class="avatar" style="background:${memberTint(m.id)}">${esc(m.name[0])}</span>${esc(m.name)} <b>${counts.get(m.id)}</b></button>`).join('');
+  const films=dedupe(base.filter(f=>!wallMember||f.member_id===wallMember));
+  const scoreOf=f=>{const ids=allIds.get(keyOf(f))||[f.id],s=state.ratings.filter(r=>ids.includes(r.proposal_id)&&r.score!=null);return s.length?s.reduce((n,r)=>n+r.score,0)/s.length:null;};
+  const byRecent=(a,b)=>b.week.localeCompare(a.week)||b.id-a.id;
+  films.sort(sort==='title'?(a,b)=>a.title.localeCompare(b.title,'fr',{sensitivity:'base'}):sort==='score'?(a,b)=>(scoreOf(b)??-1)-(scoreOf(a)??-1)||byRecent(a,b):sort==='member'?(a,b)=>name(a.member_id).localeCompare(name(b.member_id),'fr')||byRecent(a,b):byRecent);
   $('#stats').textContent=films.length+' film'+(films.length>1?'s':'');
-  $('#wall').innerHTML=films.length?films.map(f=>`<button class="tile ${mine(f.id)?.seen?'':'unseen'}" data-film="${f.id}"><div class="poster">${picture(f)}<span class="badge">${status(f.id)}</span></div><h3>${esc(f.title)}</h3><small>${esc(name(f.member_id))} · ${esc(f.year)}</small></button>`).join(''):'<p class="empty">Aucun film dans cette sélection.</p>';
+  const tile=f=>{
+    const r=mine(f.id),avg=scoreOf(f),state_=r?.score!=null?['rated','Ma note · '+r.score+'/10']:r?.seen?['seen','Vu']:['todo','À voir'];
+    return `<button class="tile ${r?.seen?'':'unseen'}" data-film="${f.id}"><div class="poster">${trustedImage(f.poster)?picture(f):`<span class="poster-fallback"><b>${esc(f.title)}</b><small>${esc(f.year)}</small></span>`}<span class="badge ${state_[0]}">${state_[1]}</span>${avg!=null?`<span class="club-score" title="Moyenne du club">${avg.toLocaleString('fr-FR',{maximumFractionDigits:1})}<small>/10</small></span>`:''}</div><div class="tile-info"><h3>${esc(f.title)}</h3><small><span class="avatar" style="background:${memberTint(f.member_id)}">${esc(name(f.member_id)[0])}</span>${esc(name(f.member_id))}${f.year?' · '+esc(f.year):''}</small></div></button>`;
+  };
+  if(!films.length){$('#wall').innerHTML='<p class="empty">Aucun film dans cette sélection.</p>';return;}
+  if(sort==='member'&&!wallMember){
+    const groups=new Map();for(const f of films)groups.set(f.member_id,[...(groups.get(f.member_id)||[]),f]);
+    $('#wall').innerHTML=[...groups].map(([id,list])=>`<section class="wall-group"><h2><span class="avatar" style="background:${memberTint(id)}">${esc(name(id)[0])}</span>${esc(name(id))}<small>${list.length} film${list.length>1?'s':''}</small></h2><div class="wall-grid">${list.map(tile).join('')}</div></section>`).join('');
+  } else $('#wall').innerHTML=`<div class="wall-grid">${films.map(tile).join('')}</div>`;
 }
 function render(){
   const chosen=state.members.find(m=>m.id===member);
@@ -188,6 +200,7 @@ document.addEventListener('click',async event=>{
     catch(e){toast(e.message);}finally{b.disabled=false;}
   }
   if(b.id==='retry')refresh();
+  if(b.dataset.wallMember!==undefined){wallMember=Number(b.dataset.wallMember);renderWall();return;}
   if(b.dataset.reveal){revealed.add(Number(b.dataset.reveal));render();if($('#film-dialog').open&&activeFilm)renderReviews(activeFilm.id);return;}
   if(b.dataset.likeReview){const [pid,author]=b.dataset.likeReview.split(':').map(Number);b.disabled=true;await socialAction('/api/like',{proposal_id:pid,author_id:author,liked:b.dataset.liked!=='true'});return;}
   if(b.dataset.likeReply){b.disabled=true;await socialAction('/api/like',{reply_id:Number(b.dataset.likeReply),liked:b.dataset.liked!=='true'});return;}
@@ -431,7 +444,7 @@ document.addEventListener('submit',async event=>{
   await socialAction('/api/reply',{proposal_id:pid,author_id:author,body:text});button.disabled=false;
 });
 $('#demo-custom').onsubmit=event=>{event.preventDefault();const t=event.target.querySelector('input').value.trim().slice(0,60);if(t)setDemo(t);};
-$('#filter').onchange=renderWall;$('#wall-search').oninput=renderWall;
+$('#filter').onchange=renderWall;$('#wall-sort').onchange=renderWall;$('#wall-search').oninput=renderWall;
 window.addEventListener('hashchange',()=>{if(state)render();});
 window.addEventListener('resize',()=>{if(state)fitProposalColumns();});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
