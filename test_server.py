@@ -250,6 +250,14 @@ class CineTest(unittest.TestCase):
             titles = [db.execute('SELECT title FROM proposals WHERE id=?', (i,)).fetchone()[0] for i in pool]
         self.assertEqual(titles, ['Heat'])
 
+    def test_bonus_win_resets_tickets(self):
+        self.seed([('2026-09-07',[1,2,3],1), ('2026-09-14',[1,2,3],1), ('2026-09-21',[1,2,3],None)])
+        self.assertEqual(self.tickets('2026-09-21'), {1: 1, 2: 7, 3: 7})
+        with server.connect() as db:  # Bonus de la semaine du 21/09 : le film de Bob (proposé le 07/09)
+            pid = db.execute("SELECT id FROM proposals WHERE member_id=3 AND week='2026-09-07'").fetchone()[0]
+            db.execute("INSERT INTO bonus_draws VALUES ('2026-09-21',?,'x',4)", (pid,))
+        self.assertEqual(self.tickets('2026-09-21'), {1: 1, 2: 7, 3: 1})
+
     def test_external_urls_are_validated(self):
         self.assertFalse(server.trusted_image('https://mzstatic.com.evil.test/a'))
         self.assertFalse(server.trusted_store('javascript:alert(1)'))

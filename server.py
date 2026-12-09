@@ -94,19 +94,24 @@ def draw_odds(db, week):
     """Billets de chaque proposition de la session, sans plafond.
 
     Jamais tiré : 5 billets, +1 par session tirée où le membre a proposé.
-    Déjà tiré : 1 billet, +1 par session tirée depuis où il a proposé sans être choisi.
+    Déjà tiré (tirage principal OU bonus) : 1 billet, +1 par session tirée depuis où il a proposé sans être choisi.
     """
     past = db.execute('SELECT d.week, p.member_id AS winner FROM draws d JOIN proposals p ON p.id=d.proposal_id '
                       'WHERE d.week<? ORDER BY d.week', (week,)).fetchall()
+    bonus = db.execute('SELECT b.week, p.member_id AS winner FROM bonus_draws b JOIN proposals p ON p.id=b.proposal_id '
+                       'WHERE b.week<=?', (week,)).fetchall()
+    last_win = {}
+    for row in [*past, *bonus]:
+        last_win[row['winner']] = max(last_win.get(row['winner'], ''), row['week'])
     proposers = {}
     for row in db.execute('SELECT week, member_id FROM proposals WHERE week<?', (week,)):
         proposers.setdefault(row['week'], set()).add(row['member_id'])
     odds = []
     for choice in db.execute('SELECT id, member_id FROM proposals WHERE week=? ORDER BY id', (week,)).fetchall():
         member = choice['member_id']
-        wins = [i for i, row in enumerate(past) if row['winner'] == member]
-        base, later = (1, past[wins[-1] + 1:]) if wins else (START_TICKETS, past)
-        tickets = base + sum(1 for row in later if member in proposers.get(row['week'], ()))
+        last = last_win.get(member)
+        base = 1 if last else START_TICKETS
+        tickets = base + sum(1 for row in past if (not last or row['week'] > last) and member in proposers.get(row['week'], ()))
         odds.append({'proposal_id': choice['id'], 'member_id': member, 'tickets': tickets})
     return odds
 

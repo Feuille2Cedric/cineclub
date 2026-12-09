@@ -149,4 +149,17 @@ do $$ begin
    raise exception 'Drawn film still in bonus pool';
  end if;
 end $$;
+-- Un film tiré au bonus fait retomber son auteur à 1 billet.
+delete from public.cine_draws where week=public.cine_week();
+delete from public.cine_bonus_draws;
+insert into public.cine_bonus_draws(week,proposal_id,pool_size)
+ select public.cine_week(),id,1 from public.cine_proposals where member_id=2 and week<public.cine_week() order by id limit 1;
+set local role anon;
+do $$ declare o jsonb; begin
+ o := public.cine_mutate('/api/draw',jsonb_build_object('member_id',1,'week',public.cine_state()->>'week'))->'odds';
+ if (select (e->>'tickets')::int from jsonb_array_elements(o) e where (e->>'member_id')::int=2)<>1 then
+   raise exception 'Bonus winner kept tickets: %',o;
+ end if;
+end $$;
+reset role;
 rollback;

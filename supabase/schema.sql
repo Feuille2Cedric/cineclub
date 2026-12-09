@@ -205,13 +205,18 @@ begin
    select d.proposal_id,d.odds into chosen,draw_odds from public.cine_draws d where d.week=w;
    if found then return jsonb_build_object('ok',true,'proposal_id',chosen,'already_drawn',true,'odds',draw_odds); end if;
    -- Billets sans plafond : jamais tiré = 5 billets, +1 par session tirée où le membre a proposé ;
-   -- déjà tiré = 1 billet, +1 par session tirée depuis où il a proposé sans être choisi.
+   -- déjà tiré (principal ou bonus) = 1 billet, +1 par session tirée depuis où il a proposé sans être choisi.
    with past as (
      select d.week,p.member_id as winner
      from public.cine_draws d join public.cine_proposals p on p.id=d.proposal_id
      where d.week<w
    ), last_win as (
-     select winner as member_id,max(week) as week from past group by winner
+     -- Un film tiré au bonus compte aussi : son auteur retombe à 1 billet.
+     select member_id,max(week) as week from (
+       select winner as member_id,week from past
+       union all
+       select p.member_id,b.week from public.cine_bonus_draws b join public.cine_proposals p on p.id=b.proposal_id where b.week<=w
+     ) wins group by member_id
    ), candidates as (
      select p.id,p.member_id,
        (case when l.week is null then 5 else 1 end
