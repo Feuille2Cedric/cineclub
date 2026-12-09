@@ -140,4 +140,13 @@ do $$ declare w text := public.cine_state()->>'week'; pid bigint; rid bigint; st
  if jsonb_array_length(public.cine_state()->'reply_likes')<>0 then raise exception 'Reply like not cascaded'; end if;
 end $$;
 reset role;
+-- Bonus : un film tiré n'est jamais retiré, même reproposé à la main (titre + année).
+delete from public.cine_bonus_draws;
+insert into public.cine_proposals(member_id,week,title,year,tmdb_id) values (1,'2019-01-07','Alien','1979',348),(2,'2019-01-14','ALIEN','1979',null),(1,'2019-01-21','Alien','1979',348);
+insert into public.cine_draws(week,proposal_id,drawn_at) select '2019-02-04',id,now() from public.cine_proposals where week='2019-01-21' and member_id=1;
+do $$ begin
+ if exists(select 1 from public.cine_bonus_pool(public.cine_week()) b join public.cine_proposals p on p.id=b where lower(p.title)='alien') then
+   raise exception 'Drawn film still in bonus pool';
+ end if;
+end $$;
 rollback;

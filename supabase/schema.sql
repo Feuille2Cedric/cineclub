@@ -126,15 +126,20 @@ language sql immutable set search_path='' as $$
 $$;
 
 -- Anciens films proposés jamais tirés (ni au tirage principal ni en bonus), un par film.
+-- Même film = même identifiant TMDB/Apple OU même titre + année (recherche ou saisie manuelle).
 create or replace function public.cine_bonus_pool(w date) returns setof bigint
 language sql stable security definer set search_path='' as $$
- with picked as (
-   select public.cine_film_key(p) as k from public.cine_proposals p
-   where p.id in (select proposal_id from public.cine_draws union select proposal_id from public.cine_bonus_draws)
- ), candidates as (
-   select public.cine_film_key(p) as k,min(p.id) as id from public.cine_proposals p where p.week<w group by 1
+ with films as (
+   select p.id,public.cine_film_key(p) as k,public.cine_title_key(p.title,p.year) as t,
+     p.id in (select proposal_id from public.cine_draws union select proposal_id from public.cine_bonus_draws) as drawn
+   from public.cine_proposals p
+ ), linked as (
+   -- Un film est exclu s'il partage une clé avec un film tiré, ou avec une proposition plus ancienne du même film.
+   select f.id from films f
+   where not exists(select 1 from films d where d.drawn and (d.k=f.k or d.t=f.t))
+     and not exists(select 1 from films o where o.id<f.id and (o.k=f.k or o.t=f.t))
  )
- select c.id from candidates c where c.k not in (select k from picked) order by c.id;
+ select l.id from linked l join public.cine_proposals p on p.id=l.id where p.week<w order by l.id;
 $$;
 
 -- Une semaine à thème toutes les 3 ou 4 semaines, toujours une planifiée d'avance.

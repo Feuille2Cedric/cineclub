@@ -237,6 +237,19 @@ class CineTest(unittest.TestCase):
             with server.connect() as db:
                 self.assertEqual([db.execute(f'SELECT count(*) FROM {x}').fetchone()[0] for x in ('review_likes', 'replies', 'reply_likes')], [0, 0, 0])
 
+    def test_bonus_never_redraws_a_drawn_film(self):
+        """Film tiré via TMDB, puis reproposé plusieurs semaines (dont une fois saisi à la main) : jamais en bonus."""
+        with server.connect() as db:
+            db.executemany('INSERT OR IGNORE INTO members VALUES (?,?)', [(2,'Alice'),(3,'Bob')])
+            rows = [(2,'2026-09-07','Alien','1979',348),(2,'2026-09-14','alien','1979',None),(3,'2026-09-21','Alien','1979',348),
+                    (3,'2026-09-07','Heat','1995',949),(2,'2026-09-21','HEAT','1995',None)]
+            for m, w, t, y, tm in rows:
+                db.execute('INSERT INTO proposals(member_id,week,title,year,tmdb_id) VALUES (?,?,?,?,?)', (m, w, t, y, tm))
+            db.execute("INSERT INTO draws(week,proposal_id,drawn_at) VALUES ('2026-09-28',3,'x')")
+            pool = server.bonus_pool(db, self.week)
+            titles = [db.execute('SELECT title FROM proposals WHERE id=?', (i,)).fetchone()[0] for i in pool]
+        self.assertEqual(titles, ['Heat'])
+
     def test_external_urls_are_validated(self):
         self.assertFalse(server.trusted_image('https://mzstatic.com.evil.test/a'))
         self.assertFalse(server.trusted_store('javascript:alert(1)'))

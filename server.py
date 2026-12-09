@@ -142,15 +142,20 @@ def duplicate_error(db, film, member, week):
 
 
 def bonus_pool(db, week):
-    """Anciens films proposés, jamais tirés (ni au tirage principal ni en bonus), un par film."""
-    picked = {film_key(r) for r in db.execute(
-        'SELECT p.* FROM proposals p WHERE p.id IN (SELECT proposal_id FROM draws UNION SELECT proposal_id FROM bonus_draws)')}
-    pool = {}
+    """Anciens films proposés, jamais tirés (ni au tirage principal ni en bonus), un par film.
+
+    Un film compte comme « le même » s'il a le même identifiant TMDB/Apple OU le même titre + année
+    (ex. une fois choisi dans la recherche, une fois saisi à la main).
+    """
+    drawn = db.execute('SELECT p.* FROM proposals p WHERE p.id IN (SELECT proposal_id FROM draws UNION SELECT proposal_id FROM bonus_draws)').fetchall()
+    seen = {film_key(r) for r in drawn} | {title_key(r) for r in drawn}
+    pool = []
     for film in db.execute('SELECT * FROM proposals WHERE week<? ORDER BY id', (week,)):
-        key = film_key(film)
-        if key not in picked and key not in pool:
-            pool[key] = film['id']
-    return list(pool.values())
+        keys = {film_key(film), title_key(film)}
+        if not keys & seen:
+            pool.append(film['id'])
+        seen |= keys
+    return pool
 
 
 def plus_weeks(week, n):
