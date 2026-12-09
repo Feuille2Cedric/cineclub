@@ -85,9 +85,12 @@ function feature(draw,kind){
   const scores=state.ratings.filter(r=>r.proposal_id===film.id&&r.score!=null), average=scores.length?(scores.reduce((n,r)=>n+r.score,0)/scores.length).toLocaleString('fr-FR',{maximumFractionDigits:1}):null;
   return `<article class="feature${kind==='bonus'?' feature-bonus':''}"><div class="feature-poster">${picture(film)}</div><div class="feature-copy"><span class="eyebrow"><i></i> ${kind==='bonus'?'FILM BONUS':'LE CHOIX DE LA SEMAINE'} · ${esc(pretty(draw.week))}${themeOf(draw.week)&&kind!=='bonus'?' · THÈME : '+esc(themeOf(draw.week).toLocaleUpperCase('fr')):''}</span><h2>${esc(film.title)}</h2><p class="feature-director">${film.director?'Un film de '+esc(film.director):'Réalisateur non renseigné'}</p><p class="feature-meta">${esc(film.year)} · Proposé par ${esc(name(film.member_id))}</p>${film.overview?`<p class="feature-overview">${esc(film.overview)}</p>`:''}<div class="feature-rating"><strong>${average===null?'—':average+'/10'}</strong><span>${scores.length} note${scores.length===1?'':'s'} du club</span><span class="seen-count">${state.ratings.filter(r=>r.proposal_id===film.id&&r.seen).length} membre(s) l’ont vu</span></div><button class="primary" data-film="${film.id}">Voir la fiche et noter</button></div></article>`;
 }
+// Films masqués du mur Affiches (ils restent dans « Cette semaine » et l'Historique). Identifiants TMDB.
+const HIDDEN_FROM_WALL=new Set([652837]); // Josée, le tigre et les poissons
 function renderWall(){
   const filter=$('#filter').value, query=$('#wall-search').value.trim().toLocaleLowerCase('fr');
   const filtered=state.proposals.filter(f=>{
+  if(f.tmdb_id&&HIDDEN_FROM_WALL.has(f.tmdb_id))return false;
   const r=mine(f.id);return f.title.toLocaleLowerCase('fr').includes(query)&&(filter==='all'||filter==='unseen'&&!r?.seen||filter==='seen'&&r?.seen&&r.score==null||filter==='rated'&&r?.score!=null||filter==='selected'&&(state.draws.some(d=>d.proposal_id===f.id)||bonusDraws().some(d=>d.proposal_id===f.id)));
   });
   const unique=new Map();
