@@ -1,0 +1,182 @@
+/* Cinéclub — « Programme de ciné-club »
+   Papier crème, titres serif, filets fins, bordeaux et moutarde, tickets et tampons.
+   Feuille chargée après style.css : pour revenir à l'ancien visuel, retirer son <link> dans index.html. */
+:root{
+  --paper:#f3ead7;--white:#fbf6ea;--ink:#2a211b;--muted:#7a6b5b;--line:#dccbaa;
+  --accent:#8a2430;--sage:#e6dcc3;--mustard:#c4912c;--bordeaux:#8a2430;--cream:#fbf6ea;
+  --serif:'Playfair Display',Georgia,'Times New Roman',serif;
+  --label:'Oswald','Arial Narrow',sans-serif;
+  --font:'Libre Franklin','Helvetica Neue',Arial,sans-serif;
+  font-family:var(--font);color:var(--ink);background:var(--paper)
+}
+body{background:
+  radial-gradient(1200px 600px at 10% -10%,#fff8e6 0,transparent 60%),
+  radial-gradient(900px 500px at 110% 10%,#efe1c3 0,transparent 55%),
+  url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .27 0 0 0 0 .18 0 0 0 .06 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),
+  var(--paper)}
+::selection{background:#e9c98a}
+h1,h2,h3{font-family:var(--serif);font-weight:700;letter-spacing:-.3px}
+h1{letter-spacing:-1px;font-weight:700}
+h1 em,.welcome h1 em{font-family:var(--serif);font-style:italic;font-weight:400;color:var(--bordeaux)}
+h1>span{color:var(--mustard)}
+button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible{outline-color:var(--mustard)}
+
+/* Étiquettes et sur-titres : capitales étroites */
+.eyebrow{font-family:var(--label);font-weight:500;font-size:11px;letter-spacing:3px;color:var(--bordeaux)}
+.eyebrow i{width:auto;height:auto;background:none;border-radius:0}
+.eyebrow i:before{content:'✦';font-style:normal;color:var(--mustard);font-size:11px}
+.live-dot{background:var(--mustard)}
+
+/* En-tête : bandeau de programme avec double filet */
+.site-header{background:#f3ead7ee;border-bottom:3px double var(--ink)}
+.logo{font-family:var(--serif);font-style:italic;font-weight:700;letter-spacing:-.5px}
+.logo small{font-family:var(--label);font-style:normal;font-weight:500;letter-spacing:2.5px;color:var(--muted);border-left-color:var(--line)}
+.brand-mark{background:var(--bordeaux)!important;color:var(--cream)!important;font-style:normal}
+nav a{font-family:var(--label);text-transform:uppercase;letter-spacing:2px;font-size:12px;color:var(--muted)}
+nav a[aria-current=page]{color:var(--bordeaux)}
+nav a[aria-current=page]:after{height:3px;background:var(--bordeaux)}
+.profile-switch,.demo-switch{font-family:var(--label);letter-spacing:1px;text-transform:uppercase;font-size:10px;border-radius:3px;background:var(--cream);border-color:var(--line)}
+.demo-switch{border-style:dashed;border-color:var(--mustard);color:#8a6416}
+
+/* Titres de page : un filet orné sous l'en-tête */
+.page-heading{position:relative;border-bottom:1px solid var(--line)}
+.page-heading:after{content:'✦';position:absolute;left:50%;bottom:-11px;transform:translateX(-50%);background:var(--paper);padding:0 14px;color:var(--mustard);font-size:14px}
+.page-heading p{font-family:var(--serif);font-style:italic;font-size:15px;color:var(--muted)}
+.week-bar{border-top:0}
+
+/* Boutons : tickets bordeaux */
+button{border-radius:3px}
+.primary{font-family:var(--label);text-transform:uppercase;letter-spacing:2px;font-weight:500;background:var(--bordeaux);border-color:var(--bordeaux);color:var(--cream);border-radius:3px;box-shadow:0 2px 0 #5c1720}
+.primary:hover:not(:disabled){background:#9e2c39}
+.primary:disabled{background:#a89b88;border-color:#a89b88;box-shadow:none;opacity:1}
+.secondary{font-family:var(--label);text-transform:uppercase;letter-spacing:1.5px;background:transparent;border-color:var(--ink)}
+.help-button{border-radius:50%;background:var(--cream)}
+.text-button{font-family:var(--label);letter-spacing:1.5px;text-transform:uppercase}
+
+/* Avatars : pastilles cerclées */
+.avatar{box-shadow:inset 0 0 0 1px #2a211b26;font-family:var(--label);font-weight:500}
+
+/* Cartes des propositions : fiches de programme */
+.card{background:var(--cream);border:1px solid var(--line);border-radius:4px;box-shadow:0 1px 0 #fff inset,0 8px 18px #5a422414}
+.card:hover{box-shadow:0 14px 28px #5a422424}
+.card-top{border-bottom:1px dashed var(--line);margin-bottom:12px}
+.proposer{font-family:var(--label);text-transform:uppercase;letter-spacing:1.5px;font-size:11px}
+.card-number{font-family:var(--serif);font-style:italic;color:var(--muted);font-size:13px;letter-spacing:0}
+.card .cover{border-radius:2px;border:6px solid #fff;box-shadow:0 6px 14px #3a2a1a2e}
+.album-info h2,.card .album-info h2{font-family:var(--serif);font-size:21px;letter-spacing:-.3px}
+.artist{font-family:var(--serif);font-style:italic;font-size:13px}
+.rating{border-top:1px dashed var(--line)}
+.rating-heading>span:first-child{font-family:var(--label);text-transform:uppercase;letter-spacing:1.5px}
+.personal-score{color:var(--bordeaux)}
+.scores button{background:#fffaf0;border-color:var(--line);border-radius:2px;font-family:var(--label)}
+.scores button:hover{background:#f6e3c0;border-color:var(--mustard)}
+.scores button.selected{background:var(--bordeaux);border-color:var(--bordeaux)}
+.rating-footer{background:#f1e6cf;border-top:1px dashed var(--line)}
+.average-label b{font-family:var(--serif);font-size:19px;color:var(--bordeaux)}
+.review-chip{background:#f7eedb;border-color:var(--line);border-radius:3px}
+.review-chip strong{color:var(--bordeaux);font-family:var(--label);letter-spacing:1px;text-transform:uppercase}
+.waiting-list{background:transparent;border:1px dashed var(--muted);border-radius:4px}
+.waiting-list p{font-family:var(--serif);font-style:italic;font-size:14px}
+.waiting-chip{border-radius:3px;background:var(--cream);font-family:var(--label);letter-spacing:1px;text-transform:uppercase;font-size:11px}
+.waiting-chip.me{border-color:var(--bordeaux);color:var(--bordeaux)}
+
+/* Film de la semaine : grande fiche encadrée d'un double filet */
+.feature{background:var(--cream);border:1px solid var(--ink);border-radius:2px;outline:1px solid var(--ink);outline-offset:-7px;padding:34px;box-shadow:0 18px 40px #5a42241c}
+.feature-poster{border-radius:0;border:8px solid #fff;box-shadow:0 14px 30px #3a2a1a3a;transform:rotate(-1.2deg)}
+.feature-copy .eyebrow{font-size:11px}
+.feature-copy h2{font-family:var(--serif);font-weight:700;letter-spacing:-.8px}
+.feature-director{font-family:var(--serif);font-style:italic;font-size:16px;color:var(--muted)}
+.feature-meta{font-family:var(--label);text-transform:uppercase;letter-spacing:1.5px;font-size:11px}
+.feature-overview{font-size:13px;color:#5e5245}
+.feature-rating{border-top:1px solid var(--ink);border-bottom:1px solid var(--ink);padding:12px 0;position:relative}
+.feature-rating strong{font-family:var(--serif);color:var(--bordeaux);font-size:30px}
+.feature-rating span{font-family:var(--label);text-transform:uppercase;letter-spacing:1.5px}
+.feature-bonus{background:var(--cream);border-style:solid;border-color:var(--mustard);outline-color:var(--mustard);position:relative}
+.feature-bonus:before{content:'BONUS';position:absolute;top:26px;right:30px;font-family:var(--label);font-weight:500;letter-spacing:4px;font-size:15px;color:var(--mustard);border:2px solid var(--mustard);padding:6px 12px;transform:rotate(8deg);opacity:.85}
+.bonus-note{font-family:var(--serif);font-style:italic;font-size:13px}
+
+/* Mur des affiches : tirages photo et tickets */
+.member-chips button{border-radius:3px;background:var(--cream);font-family:var(--label);letter-spacing:1px;text-transform:uppercase;font-size:11px;border-color:var(--line)}
+.member-chips button b{background:#efe3c8;font-family:var(--label)}
+.member-chips button.on{background:var(--bordeaux);border-color:var(--bordeaux)}
+.wall-controls label{font-family:var(--label);text-transform:uppercase;letter-spacing:1.5px;font-size:11px}
+.wall-controls select,.wall-controls input,.toolbar select,.toolbar input{background:var(--cream);border-color:var(--line);border-radius:3px;font-family:var(--font);text-transform:none;letter-spacing:0}
+.wall-controls #stats{font-family:var(--serif);font-style:italic;font-size:14px}
+.wall-tools{border-bottom:1px solid var(--line)}
+#wall .tile .poster{border-radius:0;border:6px solid #fff;box-shadow:0 8px 18px #3a2a1a2e}
+#wall .tile:nth-child(3n+1) .poster{transform:rotate(-.6deg)}#wall .tile:nth-child(3n+2) .poster{transform:rotate(.5deg)}
+#wall .tile:hover .poster{transform:translateY(-5px) rotate(0)}
+#wall .tile .poster:after{background:linear-gradient(180deg,#0000 60%,#1a0f0a99)}
+#wall .badge{border-radius:2px;font-family:var(--label);text-transform:uppercase;letter-spacing:1.2px;font-weight:500;backdrop-filter:none}
+#wall .badge.todo{background:var(--cream);color:var(--ink)}
+#wall .badge.seen{background:#e9dcbc;color:#5d4a26}
+#wall .badge.rated{background:var(--bordeaux)}
+.club-score{font-family:var(--serif)}
+#wall .tile h3{font-family:var(--serif);font-size:16px}
+.wall-group h2{font-family:var(--serif);border-bottom:1px dashed var(--line);padding-bottom:10px}
+.poster-fallback,.placeholder.poster-fallback{background:repeating-linear-gradient(135deg,#7a2129 0 14px,#842631 14px 28px);color:var(--cream)}
+.poster-fallback b{font-family:var(--serif);font-style:italic}
+
+/* Avis */
+.feed-item{background:var(--cream);border:1px solid var(--line);border-left:4px solid var(--bordeaux);border-radius:3px}
+.feed-meta{font-family:var(--font)}.feed-meta b{font-family:var(--serif);font-style:italic}
+.feed-text{font-family:var(--serif);font-size:15px}
+.feed-poster{border-radius:0;border:3px solid #fff;box-shadow:0 3px 8px #3a2a1a30}
+.like{background:var(--cream);border-color:var(--line);border-radius:3px}
+.like.on{background:#f4dede;border-color:#d9a3a8;color:var(--bordeaux)}
+.spoiler em{background:var(--bordeaux);border-radius:2px;font-family:var(--label);letter-spacing:1px;text-transform:uppercase}
+.replies{border-left-color:var(--mustard)}
+
+/* Fenêtres : feuillets */
+dialog{background:var(--cream);border:1px solid var(--ink);border-radius:4px;outline:1px solid var(--ink);outline-offset:-6px;box-shadow:0 30px 80px #2a160c55}
+dialog::backdrop{background:#2a1a1290}
+.dialog-heading .eyebrow{color:var(--bordeaux)}
+.dialog-heading h2,.film-head h2{font-family:var(--serif)}
+.film-poster{border-radius:0;border:4px solid #fff}
+.film-meta{font-family:var(--label);text-transform:uppercase;letter-spacing:1px;font-size:11px}
+.film-overview{font-family:var(--serif);font-size:14px}
+label{font-family:var(--label);text-transform:uppercase;letter-spacing:1.5px;font-size:11px;color:var(--muted)}
+label.check,.seen-toggle{text-transform:none;letter-spacing:0;font-family:var(--font)}
+input,dialog input,dialog textarea,dialog select,.reply-form textarea{background:#fffaf0;border-color:var(--line);border-radius:3px;font-family:var(--font);text-transform:none;letter-spacing:0;color:var(--ink)}
+.theme-hint{border-radius:3px}
+#toast{background:var(--ink);border-radius:3px;font-family:var(--label);letter-spacing:1px}
+
+/* Tirage */
+.draw-controls{border-top:3px double var(--ink)}
+.admin-block{background:var(--cream);border:1px solid var(--line);border-radius:4px}
+.odds-row{background:var(--cream);border-color:var(--line);border-radius:3px}
+.odds-percent{font-family:var(--serif);color:var(--bordeaux)}
+.tickets i.on{background:var(--bordeaux)}
+
+/* Accueil : pochette et disque aux couleurs du programme */
+.welcome h1{font-family:var(--serif);letter-spacing:-1.5px}
+.welcome-copy>p{font-family:var(--serif);font-style:italic;font-size:17px}
+.welcome-label{font-family:var(--label);letter-spacing:3px;color:var(--bordeaux)}
+.profiles button{border-radius:3px;background:var(--cream);font-family:var(--label);letter-spacing:1px;text-transform:uppercase;font-size:12px;border-color:var(--line)}
+.profiles button:hover{border-color:var(--bordeaux);background:#fbf0dc}
+.record-sleeve{background:var(--bordeaux);color:var(--cream);border:8px solid #fff}
+.record-sleeve>span{font-family:var(--serif);font-style:italic}
+.record-sleeve>b{font-family:var(--serif);color:var(--mustard)}
+.vinyl>span{background:var(--mustard)}
+
+/* Pied de page */
+footer{border-top:3px double var(--ink)}
+footer>span{font-family:var(--serif);font-style:italic;color:var(--ink)}
+.footer-dot{color:var(--mustard)}
+footer p{font-family:var(--serif);font-style:italic;font-size:13px}
+footer small{font-family:var(--label);letter-spacing:3px}
+
+/* Bandeau démo */
+.demo-banner{background:var(--ink);border-radius:4px;font-family:var(--label);letter-spacing:1px}
+
+@media(max-width:520px){
+  .feature{padding:22px;outline-offset:-6px}
+  .feature-bonus:before{top:16px;right:16px;font-size:12px}
+  nav a{font-size:11px;letter-spacing:1.2px}
+  .page-heading p{font-size:14px}
+}
+@media(max-width:520px){
+  nav{gap:14px;overflow-x:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}
+  nav a{font-size:10.5px;letter-spacing:.8px;flex-shrink:0}
+}
+.page-heading{margin-bottom:30px}

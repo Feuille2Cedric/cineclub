@@ -6,7 +6,7 @@ const name = id => state.members.find(m=>m.id===id)?.name || 'Ancien membre';
 const memberTint = id => ['#e3e7d7','#f3d9c9','#d9e2ef','#eadcf0','#f0e2b8','#d7e8e2','#f0d7df','#d9e8ef'][Math.abs(Number(id)||0)%8];
 const mine = id => state.ratings.find(r=>r.proposal_id===id && r.member_id===member);
 const status = id => mine(id)?.score != null ? 'Noté · '+mine(id).score+'/10' : mine(id)?.seen ? 'Vu · à noter':'À voir';
-const picture = film => trustedImage(film.poster) ? `<img src="${esc(film.poster)}" alt="Affiche de ${esc(film.title)}" loading="lazy">`:`<span class="placeholder">${esc(film.title)}</span>`;
+const picture = film => trustedImage(film.poster) ? `<img src="${esc(film.poster)}" alt="Affiche de ${esc(film.title)}" loading="lazy">`:`<span class="placeholder poster-fallback"><b>${esc(film.title)}</b>${film.year?`<small>${esc(film.year)}</small>`:''}</span>`;
 const pretty = value => new Date(value+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'});
 function toast(message){$('#toast').textContent=message;$('#toast').hidden=false;setTimeout(()=>$('#toast').hidden=true,3500);}
 const revealed=new Set();
@@ -152,7 +152,8 @@ function render(){
   $('#bonus-winner').innerHTML=currentBonus?feature(currentBonus,'bonus'):'';
   renderTheme();renderAdmin();
   const waiting=state.members.filter(m=>!proposals.some(p=>p.member_id===m.id));
-  $('#proposals').innerHTML=proposals.map(card).join('')+waiting.map(m=>`<article class="empty-card"><span class="waiting-avatar" style="background:${memberTint(m.id)}">${esc(m.name[0])}</span><h2>${esc(m.name)}</h2><p>${m.id===member?'À toi de proposer la prochaine découverte.':'Sa proposition arrive bientôt.'}</p></article>`).join('');
+  const chip=m=>`<span class="waiting-chip${m.id===member?' me':''}"><span class="avatar" style="background:${memberTint(m.id)}">${esc(m.name[0])}</span>${esc(m.name)}</span>`;
+  $('#proposals').innerHTML=proposals.map(card).join('')+(waiting.length?`<div class="waiting-list"><p>${closed?'N’ont pas proposé de film cette semaine':waiting.some(m=>m.id===member)?'À toi de proposer la prochaine découverte ! En attente de':'Propositions en attente de'}</p><div>${waiting.map(chip).join('')}</div></div>`:'');
   fitProposalColumns();
   const uniqueDraws=[],seenFilms=new Set();
   for(const draw of [...state.draws].sort((a,b)=>b.week.localeCompare(a.week))){
@@ -183,7 +184,8 @@ async function refresh(){
 function openFilm(id){
   activeFilm=state.proposals.find(f=>f.id===id);if(!activeFilm)return;
   const r=mine(id),form=$('#rating-form');
-  $('#film-details').innerHTML=`<h2>${esc(activeFilm.title)}</h2><p>${esc(activeFilm.year)}${activeFilm.director?' · Réalisé par '+esc(activeFilm.director):''} · Proposé par ${esc(name(activeFilm.member_id))}</p>${activeFilm.overview?`<p>${esc(activeFilm.overview)}</p>`:''}${trustedStore(activeFilm.store_url)?`<p>${storeLink(activeFilm)}</p>`:''}`;
+  const f=activeFilm;
+  $('#film-details').innerHTML=`<div class="film-head"><div class="film-poster">${picture(f)}</div><div><h2>${esc(f.title)}</h2><p class="film-meta">${esc(f.year)}${f.director?' · Réalisé par '+esc(f.director):''}</p><p class="film-meta"><span class="avatar" style="background:${memberTint(f.member_id)}">${esc(name(f.member_id)[0])}</span>Proposé par ${esc(name(f.member_id))}</p>${trustedStore(f.store_url)?`<p>${storeLink(f)}</p>`:''}</div></div>${f.overview?`<p class="film-overview clamped">${esc(f.overview)}</p><button type="button" class="link more" data-more>Lire la suite</button>`:''}`;
   form.elements.seen.checked=!!r?.seen;form.elements.score.value=r?.score??'';form.elements.review.value=r?.review||'';form.querySelector('.form-error').textContent='';
   renderReviews(id);
   if(!$('#film-dialog').open)$('#film-dialog').showModal();
@@ -200,6 +202,7 @@ document.addEventListener('click',async event=>{
     catch(e){toast(e.message);}finally{b.disabled=false;}
   }
   if(b.id==='retry')refresh();
+  if(b.hasAttribute('data-more')){const o=b.previousElementSibling;o.classList.toggle('clamped');b.textContent=o.classList.contains('clamped')?'Lire la suite':'Réduire';return;}
   if(b.dataset.wallMember!==undefined){wallMember=Number(b.dataset.wallMember);renderWall();return;}
   if(b.dataset.reveal){revealed.add(Number(b.dataset.reveal));render();if($('#film-dialog').open&&activeFilm)renderReviews(activeFilm.id);return;}
   if(b.dataset.likeReview){const [pid,author]=b.dataset.likeReview.split(':').map(Number);b.disabled=true;await socialAction('/api/like',{proposal_id:pid,author_id:author,liked:b.dataset.liked!=='true'});return;}
