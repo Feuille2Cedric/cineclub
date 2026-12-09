@@ -180,3 +180,16 @@ footer small{font-family:var(--label);letter-spacing:3px}
   nav a{font-size:10.5px;letter-spacing:.8px;flex-shrink:0}
 }
 .page-heading{margin-bottom:30px}
+
+/* Tirage : blocs d'admin, pourcentages */
+#draw-view .draw-controls{border-top:0;padding:0 0 10px}
+#draw-view .admin-block{padding:24px 28px;margin-top:22px;align-items:center;border-top:1px solid var(--line)}
+#draw-view .admin-block>div:first-child{flex:1;min-width:0}
+#draw-view .admin-block p{max-width:52ch}
+#theme-form{align-self:center;width:280px}
+#theme-form label{font-family:var(--label);font-size:12px;letter-spacing:1px;text-transform:uppercase}
+.draw-odds b.odds-percent{display:block;min-width:0;height:auto;border-radius:0;background:none;font-family:var(--serif);font-size:18px;font-weight:700;color:var(--bordeaux);white-space:nowrap}
+@media (max-width:700px){#draw-view .admin-block{padding:20px 18px}#theme-form{width:auto;align-self:stretch}}
+#draw-view{padding-bottom:40px}
+#draw-view .draw-odds .odds-list{width:100%;max-width:460px}
+#draw-view .admin-block h2{margin-top:8px}
